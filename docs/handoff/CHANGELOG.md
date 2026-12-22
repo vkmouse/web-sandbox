@@ -1,5 +1,17 @@
 # 變更記錄
 
+## 2026-12-22（摺疊側邊欄顯示短標籤）
+- [新增] web-sandbox-ui/src/core/shortLabel.ts 與測試：由 bookmark／profile 名稱推導短標籤
+- [修改] web-sandbox-ui/src/views/ShellView.vue 與測試：摺疊時圖示改顯示短標籤，圖示改為 36×32 圓角方形，寬度不變
+- [修改] 02-requirements/requirements.md、DECISIONS.md：同步說明
+- Windows 與實機視覺未驗證
+
+## 2026-12-22（選取窗格改用淡邊框）
+- [修改] web-sandbox-ui/src/views/ShellView.vue、style.css：移除上緣藍條，選取窗格改 1px 淡邊框，未選取窗格的文字調暗
+- [修改] web-sandbox-app/src/service/layout.rs：頁面左、右、下內縮 1px 讓邊框露出
+- [修改] 02-requirements/requirements.md、DECISIONS.md：同步說明
+- Windows 與實機視覺未驗證
+
 ## 2026-12-22（review 後修正、文件如實化、單一 commit 重新推）
 - [新增] web-sandbox-app/Cargo.lock、web-sandbox-ui/package-lock.json：鎖定檔納入版控（.gitignore 放行）
 - [修改] build.bat：Docker 映像的 Rust 版本固定為 1.100.1（`RUST_VERSION`），建置後把 WebView2Loader.dll 複製到輸出資料夾；訊息與註解全用英文（含 goto 標籤）。Windows 上沒執行過

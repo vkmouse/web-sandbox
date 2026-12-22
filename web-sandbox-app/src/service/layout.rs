@@ -8,6 +8,8 @@ pub const URL_H: f64 = 24.0;
 /// 自繪標題列高度（全螢幕時不顯示）。
 pub const TITLE_H: f64 = 32.0;
 const GAP: f64 = 1.0;
+/// 窗格邊框寬度。邊框由 shell 畫，頁面 WebView 要讓出左、右、下緣才看得到。
+const BORDER: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Rect {
@@ -50,9 +52,9 @@ pub fn pane_rects(win_w: f64, win_h: f64, count: usize) -> Vec<Rect> {
     }
 }
 
-/// 窗格扣掉 24px 網址列後，頁面 WebView 佔的矩形。
+/// 窗格扣掉 24px 網址列與邊框後，頁面 WebView 佔的矩形。
 pub fn page_rect(pane: Rect) -> Rect {
-    r(pane.x, pane.y + URL_H, pane.w, (pane.h - URL_H).max(0.0))
+    r(pane.x + BORDER, pane.y + URL_H, (pane.w - 2.0 * BORDER).max(0.0), (pane.h - URL_H - BORDER).max(0.0))
 }
 
 #[cfg(test)]
@@ -129,10 +131,11 @@ mod tests {
     }
 
     #[test]
-    fn page_rect_leaves_room_for_url_bar() {
+    fn page_rect_leaves_room_for_url_bar_and_border() {
         let pane = r(48.0, 10.0, 300.0, 200.0);
         let p = page_rect(pane);
-        assert_eq!(p, r(48.0, 10.0 + URL_H, 300.0, 200.0 - URL_H));
-        assert_eq!(page_rect(r(0.0, 0.0, 50.0, 10.0)).h, 0.0);
+        assert_eq!(p, r(49.0, 10.0 + URL_H, 298.0, 200.0 - URL_H - 1.0));
+        let tiny = page_rect(r(0.0, 0.0, 1.0, 10.0));
+        assert_eq!((tiny.w, tiny.h), (0.0, 0.0));
     }
 }

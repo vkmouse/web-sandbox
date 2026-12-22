@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Bridge } from '../core/bridge'
+import { shortLabels } from '../core/shortLabel'
 import { useSnapshot } from '../composables/useSnapshot'
 
 const { snap } = useSnapshot()
@@ -16,6 +17,8 @@ const paneIndexOf = computed(() => {
 })
 const focusedId = computed(() => snap.value?.layout.panes[snap.value.layout.focus]?.bookmark_id ?? null)
 const running = computed(() => new Set(snap.value?.loaded))
+/** 折疊時圖示裡的短標籤。 */
+const shorts = computed(() => shortLabels(snap.value?.bookmarks ?? [], snap.value?.profiles ?? []))
 
 /** 版面切換鈕的循環順序：1 → 2 → 4 → 1。 */
 const nextCount = computed(() => ({ 1: 2, 2: 4 })[snap.value?.layout.count ?? 0] ?? 1)
@@ -108,7 +111,7 @@ function closeBookmark(id: number) {
       </template>
     </header>
 
-    <!-- 左側 bar：列出 bookmark，圖示是名稱開頭字母，運行中的圖示是亮的：在畫面上的標出第幾格，在背景的標綠點；底部 ⚙ 開設定面板 -->
+    <!-- 左側 bar：列出 bookmark，展開時圖示是名稱開頭字母、摺疊時是短標籤，運行中的圖示是亮的：在畫面上的標出第幾格，在背景的標綠點；底部 ⚙ 開設定面板 -->
     <nav v-if="!snap.layout.fullscreen" class="bar" :class="{ open: snap.layout.bar_expanded }" :style="{ width: snap.layout.bar_w + 'px', top: snap.layout.title_h + 'px', height: snap.layout.height - snap.layout.title_h + 'px' }">
       <button
         v-for="b in snap.bookmarks"
@@ -119,7 +122,11 @@ function closeBookmark(id: number) {
         @click="Bridge.send('open_bookmark', { id: b.id })"
         @contextmenu.prevent="closeBookmark(b.id)"
       >
-        <span class="chip">{{ b.name.charAt(0).toUpperCase() }}</span>
+        <span v-if="snap.layout.bar_expanded" class="chip">{{ b.name.charAt(0).toUpperCase() }}</span>
+        <span v-else class="chip short">
+          <span v-if="shorts.get(b.id)!.tag" class="tag">{{ shorts.get(b.id)!.tag }}</span>
+          <span class="code">{{ shorts.get(b.id)!.text }}</span>
+        </span>
         <span v-if="snap.layout.bar_expanded" class="label">
           <span class="name">{{ b.name }}</span>
           <span class="profile">{{ profileName(b.profile_id) }}</span>
@@ -324,6 +331,21 @@ function closeBookmark(id: number) {
   background: var(--chip);
   color: #fff;
 }
+/* 摺疊時改用圓角方形放短標籤，bar 寬度不變。 */
+.chip.short {
+  width: 36px;
+  height: 32px;
+  border-radius: 8px;
+  flex-direction: column;
+  font-size: 11px;
+  line-height: 12px;
+  white-space: nowrap;
+}
+.tag {
+  font-size: 9px;
+  line-height: 10px;
+  opacity: 0.75;
+}
 .idx {
   position: absolute;
   right: 6px;
@@ -347,6 +369,11 @@ function closeBookmark(id: number) {
   border-radius: 50%;
   background: var(--running);
 }
+.bar:not(.open) .idx,
+.bar:not(.open) .live {
+  right: 1px;
+  bottom: 0;
+}
 .pane {
   position: absolute;
   background: var(--bg);
@@ -364,9 +391,22 @@ function closeBookmark(id: number) {
   white-space: nowrap;
   overflow: hidden;
 }
-/* 選取中的窗格只用上緣藍色指示條區分，底色與文字顏色和其他窗格相同。 */
-.pane.focus .url {
-  box-shadow: inset 0 2px var(--accent);
+/* 邊框疊在窗格上而不佔版面；頁面 WebView 由 Rust 內縮 1px 讓出位置。 */
+.pane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid transparent;
+  pointer-events: none;
+}
+.pane.focus::after {
+  border-color: var(--pane-focus);
+}
+.pane:not(.focus) .url {
+  color: var(--muted);
+}
+.pane:not(.focus) .empty {
+  opacity: 0.7;
 }
 .empty {
   padding: 24px 16px;

@@ -35,9 +35,13 @@ describe('ShellView 載入', () => {
 })
 
 describe('左側 bar', () => {
-  it('每個 bookmark 一個按鈕，圖示是名稱開頭字母（大寫），最後多一個設定按鈕（⚙，不再是 +）', async () => {
-    const w = await show()
+  it('展開時圖示是名稱開頭字母（大寫），最後多一個設定按鈕（⚙，不再是 +）', async () => {
+    const s = makeSnapshot()
+    s.layout.bar_expanded = true
+    const w = await show(s)
     expect(w.findAll('.bar .bm:not(.settings) .chip').map((c) => c.text())).toEqual(['M', 'D', 'V', 'C'])
+    expect(w.findAll('.name').map((c) => c.text())).toEqual(['Mail', 'Docs', 'Video', 'Cart'])
+    expect(w.find('.chip.short').exists()).toBe(false)
     const gear = w.find('.bm.settings')
     expect(gear.attributes('title')).toBe('設定')
     expect(gear.find('svg').exists()).toBe(true)
@@ -51,8 +55,19 @@ describe('左側 bar', () => {
     expect(all[all.length - 1]!.classes()).toContain('settings')
   })
 
-  it('小寫、中文與 emoji 的開頭字母都能顯示', async () => {
+  it('摺疊時圖示是短標籤，多種服務時上面加服務小字，提示文字仍是完整名稱', async () => {
     const s = makeSnapshot()
+    s.bookmarks = ['Claude (gmail)', 'Chatgpt (gmail)', 'Claude (pic)', 'GitHub'].map((name, i) => ({ id: 11 + i, name, url: '', profile_id: 1 }))
+    const w = await show(s)
+    expect(w.findAll('.chip.short .code').map((c) => c.text())).toEqual(['gm', 'gm', 'pic', 'Gi'])
+    expect(bms(w).map((b) => b.find('.tag').exists() && b.find('.tag').text())).toEqual(['Cl', 'Ch', 'Cl', false])
+    expect(bms(w)[0]!.attributes('title')).toContain('Claude (gmail) · Work')
+    expect(w.find('.label').exists()).toBe(false)
+  })
+
+  it('展開時小寫、中文與 emoji 的開頭字母都能顯示', async () => {
+    const s = makeSnapshot()
+    s.layout.bar_expanded = true
     s.bookmarks = [
       { id: 1, name: 'github', url: 'https://g.com', profile_id: 1 },
       { id: 2, name: '郵件', url: 'https://m.com', profile_id: 1 },
