@@ -24,6 +24,12 @@ pub enum Cmd {
     OpenBookmark { id: u32 },
     CloseBookmark { id: u32 },
     ToggleSidebar,
+    // —— 自繪標題列（只有主介面能送）——
+    WindowDrag,
+    WindowResize { edge: ResizeEdge },
+    WindowMinimize,
+    WindowToggleMaximize,
+    WindowClose,
     // —— 主介面（左側 ⚙）與彈出層（切換分類、取消草稿）都能送 ——
     OpenManage { tab: Tab },
     // —— 只有彈出層（overlay）能送 ——
@@ -44,12 +50,22 @@ pub enum Cmd {
     CancelTransfer,
 }
 
+/// 標題列上緣的縮放把手。其他邊由系統（Windows）或視窗邊距（Linux）處理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResizeEdge {
+    North,
+    NorthWest,
+    NorthEast,
+}
+
 impl Cmd {
     pub fn allowed_from(&self, src: Source) -> bool {
         use Cmd::*;
         match self {
             Ready | OpenManage { .. } => true,
             SetLayout { .. } | FocusPane { .. } | OpenBookmark { .. } | CloseBookmark { .. } | ToggleSidebar => src == Source::Shell,
+            WindowDrag | WindowResize { .. } | WindowMinimize | WindowToggleMaximize | WindowClose => src == Source::Shell,
             OpenAddBookmark
             | OpenAddProfile
             | OpenEditBookmark { .. }
@@ -71,7 +87,8 @@ impl Cmd {
     /// 其餘一律忽略，否則使用者可以在作業中途刪掉或改動正在處理的 profile。
     pub fn allowed_during_transfer(&self) -> bool {
         use Cmd::*;
-        matches!(self, Ready | ToggleSidebar | SetLayout { .. } | FocusPane { .. } | CancelTransfer | CloseOverlay)
+        matches!(self, Ready | ToggleSidebar | SetLayout { .. } | FocusPane { .. } | CancelTransfer | CloseOverlay
+            | WindowDrag | WindowResize { .. } | WindowMinimize | WindowToggleMaximize | WindowClose)
     }
 }
 
@@ -83,6 +100,8 @@ pub fn parse_command(body: &str) -> Result<Cmd, serde_json::Error> {
 #[derive(Debug)]
 pub enum UserEvent {
     Ipc(Source, Cmd),
+    /// 標題列的 ✕：由主迴圈結束程式。
+    CloseWindow,
     PageUrl(u32, String),
     /// 頁面送出導覽請求。
     PageNavigating(u32),
@@ -186,6 +205,21 @@ mod tests {
             r#"{"cmd":"rename_profile","id":1,"name":"x"}"#,
         ] {
             assert!(!parse_command(json).unwrap().allowed_from(Source::Shell), "{json}");
+        }
+    }
+
+    #[test]
+    fn window_commands_come_only_from_the_shell() {
+        for json in [
+            r#"{"cmd":"window_drag"}"#,
+            r#"{"cmd":"window_resize","edge":"north_west"}"#,
+            r#"{"cmd":"window_minimize"}"#,
+            r#"{"cmd":"window_toggle_maximize"}"#,
+            r#"{"cmd":"window_close"}"#,
+        ] {
+            let cmd = parse_command(json).unwrap();
+            assert!(cmd.allowed_from(Source::Shell) && !cmd.allowed_from(Source::Overlay), "{json}");
+            assert!(cmd.allowed_during_transfer(), "{json}");
         }
     }
 

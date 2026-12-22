@@ -108,9 +108,10 @@ describe('左側 bar', () => {
     expect(bms(w)[2]?.attributes('title')).toBe('Video · Personal · 運行中（右鍵關閉）')
   })
 
-  it('bar 的高度等於視窗高度', async () => {
+  it('bar 接在標題列下方，高度是視窗扣掉標題列', async () => {
     const w = await show()
-    expect(w.find('.bar').attributes('style')).toContain('height: 700px')
+    expect(w.find('.bar').attributes('style')).toContain('height: 668px')
+    expect(w.find('.bar').attributes('style')).toContain('top: 32px')
     expect(w.find('.bar').attributes('style')).toContain('width: 48px')
   })
 
@@ -199,10 +200,57 @@ describe('版面切換鈕', () => {
     expect(w.find('.status').exists()).toBe(false)
   })
 
-  it('在側邊欄最上面，緊接在展開／摺疊鈕後面', async () => {
+  it('在標題列右側：側邊欄開關、版面、最小化、最大化、關閉；側邊欄裡沒有', async () => {
     const w = await show()
-    const btns = w.findAll('.bar .tools button')
-    expect(btns.map((b) => b.classes().includes('layout'))).toEqual([false, true])
+    const labels = w.findAll('.titlebar button').map((b) => b.attributes('aria-label'))
+    expect(labels).toEqual(['展開側邊欄', '版面：2 格（點擊切換為 4 格）', '最小化', '最大化', '關閉'])
+    expect(w.find('.bar .toggle').exists()).toBe(false)
+  })
+
+  it('側邊欄開關送出 toggle_sidebar', async () => {
+    const w = await show()
+    await w.find('.toggle:not(.layout)').trigger('click')
+    expect(sentCmd(pm, 'toggle_sidebar')).toHaveLength(1)
+  })
+
+  it('視窗控制鈕、拖曳、雙擊與上緣縮放送出對應指令', async () => {
+    const w = await show()
+    for (const c of ['.minimize', '.maximize', '.close']) await w.find(c).trigger('click')
+    const move = (x: number) => window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, buttons: 1 }))
+    // 按下後沒移動（或只抖動）不拖曳；移動夠遠只送一次。
+    await w.find('.drag').trigger('mousedown', { button: 0, clientX: 0, clientY: 0 })
+    move(2)
+    expect(sentCmd(pm, 'window_drag')).toHaveLength(0)
+    await w.find('.drag').trigger('dblclick')
+    move(10)
+    move(20)
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    // 右鍵按下不拖曳。
+    await w.find('.drag').trigger('mousedown', { button: 2, clientX: 0, clientY: 0 })
+    move(30)
+    await w.find('.resize.north').trigger('mousedown', { button: 0 })
+    expect(sent(pm).filter((m) => String(m.cmd).startsWith('window_'))).toEqual([
+      { cmd: 'window_minimize' },
+      { cmd: 'window_toggle_maximize' },
+      { cmd: 'window_close' },
+      { cmd: 'window_toggle_maximize' },
+      { cmd: 'window_drag' },
+      { cmd: 'window_resize', edge: 'north' },
+    ])
+  })
+
+  it('最大化時顯示還原、沒有縮放把手', async () => {
+    const s = makeSnapshot()
+    s.layout.maximized = true
+    const w = await show(s)
+    expect(w.find('.maximize').attributes('title')).toBe('還原')
+    expect(w.find('.resize').exists()).toBe(false)
+  })
+
+  it('面板開著時側邊欄與版面鈕停用，視窗控制鈕可用', async () => {
+    const w = await show(makeSnapshot({ overlay: { tab: 'bookmarks', selected: { kind: 'none' }, error: null, confirm: null } }))
+    expect(w.findAll('.toggle').map((b) => b.attributes('disabled'))).toEqual(['', ''])
+    expect(w.find('.close').attributes('disabled')).toBeUndefined()
   })
 
   it('點擊依 1 → 2 → 4 → 1 循環送出 set_layout', async () => {
@@ -222,7 +270,7 @@ describe('版面切換鈕', () => {
     ])
   })
 
-  it('全螢幕時跟著側邊欄一起隱藏', async () => {
+  it('全螢幕時整個標題列隱藏', async () => {
     const s = makeSnapshot()
     s.layout.fullscreen = true
     const w = await show(s)

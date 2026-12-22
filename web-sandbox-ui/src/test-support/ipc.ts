@@ -51,6 +51,7 @@ export function makeSnapshot(over: { overlay?: Overlay | null } & Partial<Omit<S
       height: 700,
       bar_w: 48,
       url_h: 24,
+      title_h: 32,
       panes: [
         { index: 0, bookmark_id: 11, x: 48, y: 0, w: 525, h: 700, url: 'https://mail.example.com/inbox' },
         { index: 1, bookmark_id: 13, x: 574, y: 0, w: 526, h: 700, url: '' },

@@ -118,11 +118,13 @@ pub struct Workspace {
     bar_open: bool,
     /// 全螢幕時只顯示網頁：側邊欄、網址列都不留位置。
     fullscreen: bool,
+    /// 視窗是否最大化（標題列的圖示要跟著換）。
+    maximized: bool,
 }
 
 impl Workspace {
     pub fn new(store: Store, size: (f64, f64)) -> Workspace {
-        Workspace { store, panes: [None; MAX_PANES], count: 1, focus: 0, overlay: None, loaded: HashSet::new(), mcp_target: None, urls: HashMap::new(), size, bar_open: true, fullscreen: false }
+        Workspace { store, panes: [None; MAX_PANES], count: 1, focus: 0, overlay: None, loaded: HashSet::new(), mcp_target: None, urls: HashMap::new(), size, bar_open: true, fullscreen: false, maximized: false }
     }
 
     pub fn count(&self) -> usize {
@@ -156,6 +158,19 @@ impl Workspace {
         self.fullscreen
     }
 
+    pub fn is_maximized(&self) -> bool {
+        self.maximized
+    }
+
+    pub fn set_maximized(&mut self, on: bool) {
+        self.maximized = on;
+    }
+
+    /// 標題列目前佔的高度。
+    pub fn title_h(&self) -> f64 {
+        if self.fullscreen { 0.0 } else { layout::TITLE_H }
+    }
+
     pub fn set_fullscreen(&mut self, on: bool) {
         self.fullscreen = on;
     }
@@ -174,7 +189,8 @@ impl Workspace {
             return rects;
         }
         let extra = self.bar_w() - layout::BAR_W;
-        let mut rects = layout::pane_rects(self.size.0 - extra, self.size.1, self.count);
+        let mut rects = layout::pane_rects(self.size.0 - extra, self.size.1 - layout::TITLE_H, self.count);
+        rects.iter_mut().for_each(|r| r.y += layout::TITLE_H);
         rects.iter_mut().for_each(|r| r.x += extra);
         rects
     }
@@ -661,6 +677,7 @@ impl Workspace {
                 "count": self.count, "focus": self.focus,
                 "width": self.size.0, "height": self.size.1,
                 "bar_w": self.bar_w(), "bar_expanded": self.bar_open, "fullscreen": self.fullscreen, "url_h": layout::URL_H,
+                "title_h": self.title_h(), "maximized": self.maximized,
                 "panes": panes,
             },
             "overlay": self.overlay,
@@ -733,6 +750,18 @@ mod tests {
             assert_eq!((w.count(), w.focus(), w.bar_w()), (1, 0, layout::BAR_W_OPEN));
             assert_eq!(w.snapshot()["layout"]["bar_expanded"], true);
         }
+    }
+
+    #[test]
+    fn panes_sit_below_the_titlebar_except_in_fullscreen() {
+        let mut w = ws();
+        for r in w.pane_rects() {
+            assert!(r.y >= layout::TITLE_H && r.y + r.h <= SIZE.1 + 0.001);
+        }
+        assert_eq!(w.snapshot()["layout"]["title_h"], layout::TITLE_H);
+        w.set_fullscreen(true);
+        assert_eq!(w.pane_rects()[0].y, 0.0);
+        assert_eq!(w.snapshot()["layout"]["title_h"], 0.0);
     }
 
     #[test]

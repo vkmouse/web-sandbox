@@ -5,6 +5,8 @@ pub const BAR_W: f64 = 48.0;
 /// 側邊欄展開（顯示名稱）時的寬度。
 pub const BAR_W_OPEN: f64 = 220.0;
 pub const URL_H: f64 = 24.0;
+/// 自繪標題列高度（全螢幕時不顯示）。
+pub const TITLE_H: f64 = 32.0;
 const GAP: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

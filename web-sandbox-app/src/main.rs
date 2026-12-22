@@ -122,10 +122,21 @@ fn main() {
         });
     }
 
-    let window = WindowBuilder::new()
-        // 標題列不顯示應用程式名稱（icon 在 Host 裡隱藏）。
+    let builder = WindowBuilder::new()
+        // 工作列與視窗清單上不顯示應用程式名稱。
         .with_title("")
+        // 標題列由 shell 自繪（原生標題列放不進自訂按鈕）。
+        .with_decorations(false)
         .with_inner_size(LogicalSize::new(1100.0, 700.0))
+        // 再小標題列的按鈕會擠不下。
+        .with_min_inner_size(LogicalSize::new(480.0, 240.0));
+    // 保留左、右、下的原生縮放邊框、陰影與 Snap（上緣由標題列處理）。
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_undecorated_shadow(true)
+    };
+    let window = builder
         .build(&event_loop)
         .expect("無法建立主視窗");
 
@@ -155,7 +166,7 @@ fn main() {
             {
                 host.on_user_event(UserEvent::CyclePane { back: modifiers.shift_key() })
             }
-            Event::UserEvent(UserEvent::McpClosed) => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(UserEvent::McpClosed | UserEvent::CloseWindow) => *control_flow = ControlFlow::Exit,
             Event::UserEvent(ev) => host.on_user_event(ev),
             _ => {}
         }

@@ -6,7 +6,7 @@
 //!   2. pages   —— 每個 bookmark 一個 WebView（第一次被點才建立），只佔窗格的頁面區，沒有 ipc handler。
 //!                 同一個 profile 的 bookmark 共用同一個 WebContext（同一組 cookie 與登入狀態）
 //!   3. overlay —— Vue 彈出層（選單、表單、確認），整個視窗大、透明，平常隱藏
-use crate::api::ipc::{make_ipc_handler, Cmd, Source, UserEvent};
+use crate::api::ipc::{make_ipc_handler, Cmd, ResizeEdge, Source, UserEvent};
 use crate::domain::models::{Data, Profile};
 use crate::infra::debug::dlog;
 use crate::infra::protocol;
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tao::event_loop::EventLoopProxy;
-use tao::window::Window;
+use tao::window::{ResizeDirection, Window};
 use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
@@ -93,7 +93,19 @@ struct Container {
     window: Window,
     #[cfg(target_os = "linux")]
     fixed: gtk::Fixed,
+    /// Linux：包住 fixed 的外層。fixed 放在 gtk::Overlay 的浮層，子 WebView 的尺寸需求
+    /// 才不會變成視窗的最小尺寸（否則視窗只能放大、最大化後縮不回去）。
+    #[cfg(target_os = "linux")]
+    frame: gtk::Overlay,
+    /// Linux：frame 四周目前留的邊距。子 WebView 蓋住的地方，GTK 視窗收不到滑鼠事件，
+    /// 留一圈讓 tao 的無邊框縮放（游標與拖曳）有作用。
+    #[cfg(target_os = "linux")]
+    edge: std::cell::Cell<i32>,
 }
+
+/// Linux 縮放邊距（邏輯像素），不大於 tao 判定邊緣的 5px。
+#[cfg(target_os = "linux")]
+const EDGE: i32 = 4;
 
 impl Container {
     fn new(window: Window) -> Container {
@@ -102,9 +114,19 @@ impl Container {
             use tao::platform::unix::WindowExtUnix;
             let vbox = window.default_vbox().expect("無法取得視窗的 GTK 容器");
             let fixed = gtk::Fixed::new();
-            vbox.pack_start(&fixed, true, true, 0);
-            fixed.show_all();
-            Container { window, fixed }
+            let frame = gtk::Overlay::new();
+            frame.add(&gtk::Box::new(gtk::Orientation::Vertical, 0));
+            frame.add_overlay(&fixed);
+            vbox.pack_start(&frame, true, true, 0);
+            frame.show_all();
+            // 邊距露出的是視窗本身的底色，改成跟標題列一樣。
+            let css = gtk::CssProvider::new();
+            if css.load_from_data(b"window { background-color: #181818; }").is_ok() {
+                window.gtk_window().style_context().add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
+            let c = Container { window, fixed, frame, edge: std::cell::Cell::new(0) };
+            c.set_edge(true);
+            c
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -123,9 +145,31 @@ impl Container {
         }
     }
 
+    /// 開關 Linux 的縮放邊距；其他平台不做事。
+    fn set_edge(&self, on: bool) {
+        #[cfg(target_os = "linux")]
+        {
+            let m = if on { EDGE } else { 0 };
+            self.edge.set(m);
+            self.frame.set_margin_start(m);
+            self.frame.set_margin_end(m);
+            self.frame.set_margin_top(m);
+            self.frame.set_margin_bottom(m);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = on;
+        }
+    }
+
+    /// WebView 可用的區域大小。
     fn logical_size(&self) -> (f64, f64) {
         let s = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
-        (s.width, s.height)
+        #[cfg(target_os = "linux")]
+        let edge = f64::from(self.edge.get()) * 2.0;
+        #[cfg(not(target_os = "linux"))]
+        let edge = 0.0;
+        ((s.width - edge).max(0.0), (s.height - edge).max(0.0))
     }
 
     /// 擺放一個 WebView。
@@ -317,31 +361,6 @@ pub struct Host {
     last_f11: Option<Instant>,
 }
 
-/// 隱藏原生標題列左側的 icon。執行檔沒有自己的 icon，只要加上 DLGMODALFRAME 樣式，
-/// 系統就不會畫預設的那一個。已經有這個樣式時不做事。
-#[cfg(windows)]
-fn hide_titlebar_icon(window: &Window) {
-    use tao::platform::windows::WindowExtWindows;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        WS_EX_DLGMODALFRAME,
-    };
-
-    let hwnd = HWND(window.hwnd() as _);
-    // SAFETY: hwnd 是還活著的主視窗；只在主執行緒呼叫。
-    unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let flag = WS_EX_DLGMODALFRAME.0 as isize;
-        if style & flag != 0 {
-            return;
-        }
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | flag);
-        // 失敗時只是 icon 還在，不影響使用。
-        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-}
-
 impl Host {
     pub fn new(window: Window, proxy: EventLoopProxy<UserEvent>, db_path: PathBuf, webviews_dir: PathBuf, seed: Data, mcp: bool) -> Host {
         let c = Container::new(window);
@@ -381,8 +400,6 @@ impl Host {
         watch_cycle_keys(&c.window, &proxy);
 
         let host = Host { c, proxy, webviews_dir, ws, shell, overlay, pages: HashMap::new(), job: None, contexts: HashMap::new(), waits: Waits::default(), mcp, normal_size: size, last_f11: None };
-        #[cfg(windows)]
-        hide_titlebar_icon(&host.c.window);
         host.relayout_views();
         host.push_state();
         host
@@ -391,16 +408,18 @@ impl Host {
     // ---------- 視窗 ----------
 
     pub fn on_resize(&mut self) {
-        // tao 在最大化、全螢幕切換時會重寫視窗樣式，要補回去。
-        #[cfg(windows)]
-        hide_titlebar_icon(&self.c.window);
+        let maximized = self.c.window.is_maximized();
+        let maximize_changed = maximized != self.ws.is_maximized();
+        self.ws.set_maximized(maximized);
+        // 最大化、全螢幕時不需要縮放邊距。
+        self.c.set_edge(!maximized && self.c.window.fullscreen().is_none());
         let s = self.c.logical_size();
         // 視窗管理員可能自行退出全螢幕，版面要跟著復原。
         let left_fullscreen = self.ws.is_fullscreen() && self.c.window.fullscreen().is_none();
         if left_fullscreen {
             self.ws.set_fullscreen(false);
         }
-        if s != self.ws.size() || left_fullscreen {
+        if s != self.ws.size() || left_fullscreen || maximize_changed {
             dlog!("[host] on_resize {:?} -> {:?}", self.ws.size(), s);
             self.ws.set_size(s);
             self.relayout_views();
@@ -438,11 +457,24 @@ impl Host {
 
     // ---------- 擺放與推送 ----------
 
+    /// 彈出層不蓋住標題列，面板開著時仍可拖曳、最小化、關閉視窗。
+    fn overlay_rect(&self) -> Rect {
+        let (w, h) = self.ws.size();
+        let top = self.ws.title_h();
+        Rect { x: 0.0, y: top, w, h: (h - top).max(0.0) }
+    }
+
+    /// 把彈出層提到最上層。Linux 的 raise 會把位置歸零，所以要重新擺放。
+    fn raise_overlay(&self) {
+        self.c.raise(&self.overlay);
+        self.c.place(&self.overlay, self.overlay_rect());
+    }
+
     fn relayout_views(&self) {
         let (w, h) = self.ws.size();
         let full = layout::full(w, h);
         self.c.place(&self.shell, full);
-        self.c.place(&self.overlay, full);
+        self.c.place(&self.overlay, self.overlay_rect());
         for (id, rect) in self.ws.placements() {
             let Some(page) = self.pages.get(&id) else { continue };
             match rect {
@@ -487,7 +519,7 @@ impl Host {
         let page = make_page(&self.c, &self.proxy, ctx, id, &b.url, fallback, false, self.mcp);
         self.pages.insert(id, page);
         // 新 webview 會疊在 overlay 之上，要把 overlay 拉回最上層。
-        self.c.raise(&self.overlay);
+        self.raise_overlay();
     }
 
     fn apply(&mut self, fx: Effects) {
@@ -513,7 +545,7 @@ impl Host {
         }
         match fx.overlay_visible {
             Some(true) => {
-                self.c.raise(&self.overlay);
+                self.raise_overlay();
                 let _ = self.overlay.set_visible(true);
                 let _ = self.overlay.focus();
             }
@@ -550,6 +582,9 @@ impl Host {
                         Cmd::CloseOverlay => self.cancel_transfer(),
                         _ => {}
                     }
+                }
+                if self.on_window_cmd(&cmd) {
+                    return;
                 }
                 match cmd {
                     Cmd::ExportProfile { id } => return self.start_export(id),
@@ -597,10 +632,34 @@ impl Host {
             UserEvent::ProbeTimeout(seq) => self.probe_timeout(seq),
             UserEvent::Mcp(call) => self.on_mcp(call),
             // 結束由 main 的事件迴圈處理，Host 不需要做事。
-            UserEvent::McpClosed => {}
+            UserEvent::McpClosed | UserEvent::CloseWindow => {}
             #[cfg(debug_assertions)]
             UserEvent::Dump => self.dump(),
         }
+    }
+
+    /// 標題列的視窗操作；不是視窗指令時回傳 false。
+    fn on_window_cmd(&self, cmd: &Cmd) -> bool {
+        let window = &self.c.window;
+        match cmd {
+            Cmd::WindowDrag => {
+                let _ = window.drag_window();
+            }
+            Cmd::WindowResize { edge } => {
+                let _ = window.drag_resize_window(match edge {
+                    ResizeEdge::North => ResizeDirection::North,
+                    ResizeEdge::NorthWest => ResizeDirection::NorthWest,
+                    ResizeEdge::NorthEast => ResizeDirection::NorthEast,
+                });
+            }
+            Cmd::WindowMinimize => window.set_minimized(true),
+            Cmd::WindowToggleMaximize => window.set_maximized(!window.is_maximized()),
+            Cmd::WindowClose => {
+                let _ = self.proxy.send_event(UserEvent::CloseWindow);
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn dispatch(&mut self, cmd: Cmd) -> Effects {
@@ -626,6 +685,8 @@ impl Host {
             Cmd::CloseOverlay => ws.close_overlay(),
             // 匯出／匯入在 on_user_event 就處理掉了（要操作 WebView 與檔案）；沒有作業時的取消不用做事。
             Cmd::ExportProfile { .. } | Cmd::ImportProfile | Cmd::CancelTransfer => Effects::default(),
+            // 視窗指令由 on_window_cmd 處理。
+            Cmd::WindowDrag | Cmd::WindowResize { .. } | Cmd::WindowMinimize | Cmd::WindowToggleMaximize | Cmd::WindowClose => Effects::default(),
         }
     }
 

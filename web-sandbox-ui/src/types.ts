@@ -29,6 +29,8 @@ export interface Layout {
   bar_expanded?: boolean
   fullscreen?: boolean
   url_h: number
+  title_h: number
+  maximized?: boolean
   panes: PaneInfo[]
 }
 

@@ -20,6 +20,25 @@ const running = computed(() => new Set(snap.value?.loaded))
 /** 版面切換鈕的循環順序：1 → 2 → 4 → 1。 */
 const nextCount = computed(() => ({ 1: 2, 2: 4 })[snap.value?.layout.count ?? 0] ?? 1)
 
+/**
+ * 標題列空白處按住並移動超過幾個像素才開始拖曳視窗。一按下就拖曳的話，
+ * 視窗管理員會接手指標，第二下湊不成雙擊（雙擊要切換最大化）。
+ */
+function dragTitle(down: MouseEvent) {
+  const stop = () => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', stop)
+  }
+  const move = (e: MouseEvent) => {
+    if (!(e.buttons & 1)) return stop()
+    if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 4) return
+    stop()
+    Bridge.send('window_drag')
+  }
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', stop)
+}
+
 /** 右鍵：關閉運行中的頁面。 */
 function closeBookmark(id: number) {
   if (running.value.has(id)) Bridge.send('close_bookmark', { id })
@@ -28,36 +47,69 @@ function closeBookmark(id: number) {
 
 <template>
   <div v-if="snap" class="root">
-    <!-- 左側 bar：列出 bookmark，圖示是名稱開頭字母，運行中的圖示是亮的：在畫面上的標出第幾格，在背景的標綠點；最上面是展開／摺疊與版面切換鈕，底部 ⚙ 開設定面板 -->
-    <nav v-if="!snap.layout.fullscreen" class="bar" :class="{ open: snap.layout.bar_expanded }" :style="{ width: snap.layout.bar_w + 'px', height: snap.layout.height + 'px' }">
-      <div class="tools">
+    <!-- 自繪標題列：空白處拖曳視窗、雙擊最大化；右側是側邊欄、版面切換與視窗控制鈕 -->
+    <header v-if="!snap.layout.fullscreen" class="titlebar" :style="{ height: snap.layout.title_h + 'px' }">
+      <div class="drag" @mousedown.left="dragTitle" @dblclick="Bridge.send('window_toggle_maximize')"></div>
+      <div class="actions">
         <button
-          class="toggle"
+          class="tb toggle"
+          :disabled="!!snap.overlay"
           :title="snap.layout.bar_expanded ? '摺疊側邊欄' : '展開側邊欄'"
           :aria-label="snap.layout.bar_expanded ? '摺疊側邊欄' : '展開側邊欄'"
           :aria-expanded="!!snap.layout.bar_expanded"
           @click="Bridge.send('toggle_sidebar')"
         >
-          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
             <path d="M6 2.5v11" />
             <rect v-if="snap.layout.bar_expanded" x="2" y="3" width="4" height="10" fill="currentColor" stroke="none" />
           </svg>
         </button>
         <button
-          class="toggle layout"
+          class="tb toggle layout"
+          :disabled="!!snap.overlay"
           :title="`版面：${snap.layout.count} 格（點擊切換為 ${nextCount} 格）`"
           :aria-label="`版面：${snap.layout.count} 格（點擊切換為 ${nextCount} 格）`"
           :data-count="snap.layout.count"
           @click="Bridge.send('set_layout', { count: nextCount })"
         >
-          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
             <path v-if="snap.layout.count > 1" d="M8 2.5v11" />
             <path v-if="snap.layout.count === 4" d="M1.5 8h13" />
           </svg>
         </button>
       </div>
+      <button class="tb win minimize" title="最小化" aria-label="最小化" @click="Bridge.send('window_minimize')">
+        <svg viewBox="0 0 10 10" width="10" height="10" stroke="currentColor" fill="none" aria-hidden="true"><path d="M0 5.5h10" /></svg>
+      </button>
+      <button
+        class="tb win maximize"
+        :title="snap.layout.maximized ? '還原' : '最大化'"
+        :aria-label="snap.layout.maximized ? '還原' : '最大化'"
+        @click="Bridge.send('window_toggle_maximize')"
+      >
+        <svg viewBox="0 0 10 10" width="10" height="10" stroke="currentColor" fill="none" aria-hidden="true">
+          <path v-if="snap.layout.maximized" d="M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2" />
+          <path v-else d="M.5 .5h9v9h-9z" />
+        </svg>
+      </button>
+      <button class="tb win close" title="關閉" aria-label="關閉" @click="Bridge.send('window_close')">
+        <svg viewBox="0 0 10 10" width="10" height="10" stroke="currentColor" fill="none" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" /></svg>
+      </button>
+      <template v-if="!snap.layout.maximized">
+        <div
+          v-for="edge in ['north', 'north_west', 'north_east']"
+          :key="edge"
+          class="resize"
+          :class="edge"
+          @mousedown.left="Bridge.send('window_resize', { edge })"
+        ></div>
+      </template>
+    </header>
+
+    <!-- 左側 bar：列出 bookmark，圖示是名稱開頭字母，運行中的圖示是亮的：在畫面上的標出第幾格，在背景的標綠點；底部 ⚙ 開設定面板 -->
+    <nav v-if="!snap.layout.fullscreen" class="bar" :class="{ open: snap.layout.bar_expanded }" :style="{ width: snap.layout.bar_w + 'px', top: snap.layout.title_h + 'px', height: snap.layout.height - snap.layout.title_h + 'px' }">
       <button
         v-for="b in snap.bookmarks"
         :key="b.id"
@@ -114,7 +166,6 @@ function closeBookmark(id: number) {
 .bar {
   position: absolute;
   left: 0;
-  top: 0;
   background: var(--bar);
   display: flex;
   flex-direction: column;
@@ -122,15 +173,28 @@ function closeBookmark(id: number) {
   padding-top: 6px;
   overflow: hidden auto;
 }
-.tools {
-  flex: none;
+.titlebar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
   display: flex;
-  flex-direction: column;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
 }
-.toggle {
+.drag {
+  flex: 1;
+}
+.actions {
+  display: flex;
+  margin-right: 8px;
+}
+.tb {
   flex: none;
-  width: 48px;
-  height: 32px;
+  width: 36px;
+  height: 100%;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--muted);
@@ -139,17 +203,45 @@ function closeBookmark(id: number) {
   justify-content: center;
   cursor: pointer;
 }
-.toggle:hover {
+.tb.win {
+  width: 46px;
+  color: var(--text);
+}
+.tb:hover:not(:disabled) {
+  background: var(--hover);
   color: #fff;
+}
+.tb:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.tb.close:hover {
+  background: var(--danger);
+}
+.resize {
+  position: absolute;
+  top: 0;
+  height: 4px;
+}
+.resize.north {
+  left: 8px;
+  right: 8px;
+  cursor: ns-resize;
+}
+.resize.north_west {
+  left: 0;
+  width: 8px;
+  cursor: nwse-resize;
+}
+.resize.north_east {
+  right: 0;
+  width: 8px;
+  cursor: nesw-resize;
 }
 .bar.open {
   align-items: stretch;
   background: var(--panel);
   border-right: 1px solid var(--line);
-}
-.bar.open .tools {
-  flex-direction: row;
-  align-self: flex-start;
 }
 .bar.open .bm:not(.settings) {
   width: 100%;
