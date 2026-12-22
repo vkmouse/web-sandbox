@@ -1,0 +1,151 @@
+// Windows release 版走 GUI subsystem，執行時不會跟著開出 terminal。
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod api;
+mod domain;
+mod infra;
+mod service;
+
+use api::host::Host;
+use api::ipc::UserEvent;
+use std::path::PathBuf;
+use tao::dpi::LogicalSize;
+use tao::event::{ElementState, Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::keyboard::KeyCode;
+use tao::window::WindowBuilder;
+
+const APP_NAME: &str = "web-sandbox";
+
+/// 資料庫檔與瀏覽資料夾都必須由環境變數指定，不做任何 fallback。
+/// SQLite 資料庫檔（profiles、bookmarks）。
+const ENV_DB_PATH: &str = "WEB_SANDBOX_DB_PATH";
+/// 各 profile 瀏覽資料（cookie、localStorage 等）所在的資料夾，每個 profile 一個 UUID 子資料夾。
+const ENV_WEBVIEWS_DIR: &str = "WEB_SANDBOX_WEBVIEWS_DIR";
+
+/// 錯誤記錄檔，放在執行檔旁邊。Windows release 版沒有 console，啟動失敗或 panic 時畫面上什麼都看不到，
+/// 所以另外寫進這個檔案，run.bat 在程式一啟動就結束時會把它顯示出來。
+const ERROR_LOG: &str = "web-sandbox-error.log";
+
+fn log_error(msg: &str) {
+    use std::io::Write;
+    eprintln!("{msg}");
+    let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(ERROR_LOG)) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+/// 讀環境變數並轉成絕對路徑（WebView2 的資料夾一定要是絕對路徑，相對路徑會被當成別處）。
+fn require_env_path(key: &str) -> PathBuf {
+    match std::env::var(key) {
+        Ok(val) if !val.is_empty() => {
+            let path = PathBuf::from(val);
+            std::path::absolute(&path).unwrap_or(path)
+        }
+        _ => {
+            log_error(&format!("[startup] 缺少必要的環境變數 {key}，程式無法啟動。"));
+            log_error(&format!("[startup] 請設定 {ENV_DB_PATH}（SQLite 資料庫檔）與 {ENV_WEBVIEWS_DIR}（各 profile 瀏覽資料的資料夾）後再重新執行。"));
+            std::process::exit(1);
+        }
+    }
+}
+
+/// 第一次啟動（資料庫還是空的）時寫進去的資料。
+/// debug 建置且設了 `WEB_SANDBOX_DEBUG`：啟動測試頁面伺服器與除錯通道，初始資料改用測試頁面。
+/// release 建置沒有這一段：`infra::fixture`（含沒有驗證的 `/__cmd` 通道）根本不會編進執行檔。
+#[cfg(debug_assertions)]
+fn initial_seed(proxy: &tao::event_loop::EventLoopProxy<UserEvent>) -> domain::models::Data {
+    if !infra::debug::enabled() {
+        return service::store::default_data();
+    }
+    infra::fixture::start(proxy.clone());
+    let p = proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        let _ = p.send_event(UserEvent::Dump);
+    });
+    infra::fixture::seed_data()
+}
+
+#[cfg(not(debug_assertions))]
+fn initial_seed(_proxy: &tao::event_loop::EventLoopProxy<UserEvent>) -> domain::models::Data {
+    service::store::default_data()
+}
+
+fn main() {
+    std::panic::set_hook(Box::new(|info| log_error(&format!("[panic] {info}"))));
+
+    // `--mcp`：由 MCP client 啟動，透過 stdio 提供工具。沒有這個參數時行為與以前完全相同。
+    // MCP 模式下 stdout 只能有協定內容，這個檔案的訊息全部走 stderr。
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    let mcp = match api::mcp::parse_args(&cli_args) {
+        Ok(opts) => opts,
+        Err(msg) => {
+            log_error(&format!("[startup] {msg}"));
+            std::process::exit(2);
+        }
+    };
+
+    let db_path = require_env_path(ENV_DB_PATH);
+    let webviews_dir = require_env_path(ENV_WEBVIEWS_DIR);
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent).expect("無法建立資料庫所在的資料夾");
+    }
+    std::fs::create_dir_all(&webviews_dir).expect("無法建立 webviews 資料夾");
+
+    // 同一份資料不可同時給兩個程式用。鎖在程式結束前都要拿著。
+    let _lock = match infra::instance::lock(&webviews_dir) {
+        Ok(f) => f,
+        Err(e) => {
+            log_error(&e);
+            std::process::exit(1);
+        }
+    };
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let seed = initial_seed(&proxy);
+
+    // MCP 在自己的執行緒讀 stdin；WebView 只能在主執行緒操作，所以工具呼叫以 UserEvent 交給主迴圈。
+    // stdin 關閉（client 結束）時通知主迴圈結束程式。
+    if let Some(opts) = mcp {
+        let call_proxy = proxy.clone();
+        let server = std::sync::Arc::new(api::mcp::stdio::Server::new(
+            opts.vision,
+            api::mcp::stdio::CALL_TIMEOUT,
+            Box::new(move |call| call_proxy.send_event(UserEvent::Mcp(call)).is_ok()),
+        ));
+        let closed_proxy = proxy.clone();
+        std::thread::spawn(move || {
+            api::mcp::stdio::serve(server, std::io::stdin().lock(), std::io::stdout());
+            let _ = closed_proxy.send_event(UserEvent::McpClosed);
+        });
+    }
+
+    let window = WindowBuilder::new()
+        .with_title(APP_NAME)
+        .with_inner_size(LogicalSize::new(1100.0, 700.0))
+        .build(&event_loop)
+        .expect("無法建立主視窗");
+
+    let mut host = Host::new(window, proxy, db_path, webviews_dir, seed, mcp.is_some());
+
+    event_loop.run(move |event, _target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => host.on_resize(),
+            // F11：切換全螢幕。按住不放的重複按鍵不算（防彈跳在 toggle_fullscreen 裡）。
+            Event::WindowEvent { event: WindowEvent::KeyboardInput { event: key, .. }, .. }
+                if key.physical_key == KeyCode::F11 && key.state == ElementState::Pressed && !key.repeat =>
+            {
+                host.toggle_fullscreen()
+            }
+            Event::UserEvent(UserEvent::McpClosed) => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(ev) => host.on_user_event(ev),
+            _ => {}
+        }
+    });
+}

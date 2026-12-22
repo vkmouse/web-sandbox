@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Multi-profile browser concept</title>
+<meta name="claude:search" content="Concept UI for a browser that shows one, two, or four profiles side by side in a single window. A narrow left bar lists each profile by its first letter, every pane has only a thin address bar, and the colors follow the VS Code dark theme. Similar to a tiled or split-view browser workspace.">
+<!--
+Handoff notes
+- Layouts: 1 (full), 2 (left/right), 4 (2x2). Panes are fixed, not resizable.
+- Left bar: one button per profile, label is the first letter of the profile name.
+- Each profile has exactly one page. No tab strip; only a 24px address bar per pane.
+- Clicking a profile that is not visible swaps it into the focused pane.
+- All colors are CSS variables in :root (VS Code Dark+ values).
+- Profile data lives in the PROFILES array in the script.
+-->
+<style>
+:root{--bar:#333333;--bg:#1e1e1e;--panel:#252526;--line:#2b2b2b;--accent:#007acc;--text:#cccccc;--muted:#858585;--chip:#4d4d4d;--chip-off:#3a3a3a;--skeleton:#333333;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif}
+#app{display:flex;flex-direction:column;height:100%}
+#main{display:flex;flex:1;min-height:0}
+#bar{width:48px;background:var(--bar);display:flex;flex-direction:column;align-items:center;padding-top:6px}
+#bar button{width:48px;height:44px;border:0;border-left:2px solid transparent;background:none;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--muted);font-size:20px}
+#bar button.act{border-left-color:#fff}
+.chip{width:28px;height:28px;border-radius:50%;background:var(--chip-off);color:#7a7a7a;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:500}
+.in .chip{background:var(--chip);color:#fff}
+#grid{flex:1;display:grid;gap:1px;background:var(--line);min-width:0}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg);border-top:1px solid transparent}
+.pane.focus{border-top-color:var(--accent)}
+.url{height:24px;background:var(--panel);display:flex;align-items:center;gap:8px;padding:0 8px;font-size:12px;color:#9d9d9d;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.url b{color:#fff;font-weight:500}
+.body{flex:1;padding:16px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.body h1{font-size:16px;font-weight:500;color:#e0e0e0;margin:0 0 4px}
+.sk{height:8px;border-radius:2px;background:var(--skeleton)}
+#status{height:24px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 8px;font-size:12px}
+#status .r{display:flex;align-items:center;gap:4px}
+#status button{height:18px;padding:0 8px;border:0;border-radius:3px;background:none;color:#fff;font-size:12px;cursor:pointer}
+#status button.on{background:rgba(255,255,255,.25)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="main">
+    <div id="bar"></div>
+    <div id="grid"></div>
+  </div>
+  <div id="status">
+    <span id="info"></span>
+    <span class="r"><span>Layout</span>
+      <button data-n="1">1</button><button data-n="2">2</button><button data-n="4">4</button>
+    </span>
+  </div>
+</div>
+<script>
+var PROFILES=[
+  {name:'Work',url:'mail.company.com/inbox',title:'Inbox'},
+  {name:'Personal',url:'video.example.com/home',title:'Home'},
+  {name:'Test',url:'localhost:3000/dashboard',title:'Dashboard'},
+  {name:'Shop',url:'shop.example.com/cart',title:'Cart'}
+];
+var order=[0,1,2,3],count=2,focus=0;
+function visible(){return order.slice(0,count);}
+function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+function render(){
+  var vis=visible(),bar=document.getElementById('bar'),grid=document.getElementById('grid');
+  bar.textContent='';grid.textContent='';
+  PROFILES.forEach(function(p,i){
+    var b=el('button',(vis.indexOf(i)>-1?'in ':'')+(i===focus?'act':''));
+    b.title=p.name;b.setAttribute('aria-label',p.name);
+    b.appendChild(el('span','chip',p.name.charAt(0)));
+    b.onclick=function(){pick(i);};
+    bar.appendChild(b);
+  });
+  var add=el('button','','+');add.setAttribute('aria-label','Add profile');bar.appendChild(add);
+  grid.style.gridTemplateColumns=count===1?'1fr':'1fr 1fr';
+  grid.style.gridTemplateRows=count===4?'1fr 1fr':'1fr';
+  vis.forEach(function(i){
+    var p=PROFILES[i],pane=el('div','pane'+(i===focus?' focus':''));
+    pane.onclick=function(){focus=i;render();};
+    var u=el('div','url');u.appendChild(el('b','',p.name));u.appendChild(el('span','',p.url));
+    var body=el('div','body');body.appendChild(el('h1','',p.title));
+    [90,70,80,55].forEach(function(w){var s=el('div','sk');s.style.width=w+'%';body.appendChild(s);});
+    pane.appendChild(u);pane.appendChild(body);grid.appendChild(pane);
+  });
+  document.getElementById('info').textContent=PROFILES[focus].name+' · '+count+(count===1?' pane':' panes');
+  document.querySelectorAll('#status button').forEach(function(b){b.className=Number(b.dataset.n)===count?'on':'';});
+}
+function pick(i){
+  if(visible().indexOf(i)===-1){
+    var a=order.indexOf(i),b=order.indexOf(focus),t=order[a];order[a]=order[b];order[b]=t;
+  }
+  focus=i;render();
+}
+document.querySelectorAll('#status button').forEach(function(b){
+  b.onclick=function(){
+    count=Number(b.dataset.n);
+    if(visible().indexOf(focus)===-1)focus=order[0];
+    render();
+  };
+});
+render();
+</script>
+</body>
+</html>

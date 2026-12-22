@@ -1,0 +1,41 @@
+[package]
+name = "web-sandbox-app"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "web-sandbox-app"
+path = "src/main.rs"
+
+[dependencies]
+wry = "0.55"
+tao = "0.35"
+include_dir = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# MCP 截圖回傳用。
+base64 = "0.22"
+url = "2"
+uuid = { version = "1.29.3", features = ["v4"] }
+# profiles 與 bookmarks 存在 SQLite。bundled：連 SQLite 一起編進執行檔，跨編譯到 Windows 時不用另外裝 sqlite 函式庫。
+rusqlite = { version = "0.31", features = ["bundled"] }
+# 匯出／匯入的系統檔案對話框（Windows）。Linux 不用 rfd：它的同步 gtk3 對話框會跟 tao 的 GTK 主迴圈死結。
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = { version = "0.15", default-features = false }
+
+# Linux：多個子 WebView 放在 gtk::Fixed 裡，版本要跟 wry 用的一致（gtk 0.18）。
+# 匯出／匯入的檔案對話框也直接用 gtk 的 FileChooserDialog。
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+# MCP 截圖；版本跟 wry 用的一致。
+webkit2gtk = "=2.0.2"
+cairo-rs = { version = "0.18", features = ["png"] }
+
+# Windows：監聽 WebView2 的焦點事件，版本要跟 wry 用的一致。
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = "s"
+strip = true

@@ -1,0 +1,25 @@
+# 白名單模式：先忽略全部，再放行目前的 Rust 與 Vue 專案
+/*
+!/.gitignore
+!/build.bat
+!/pack.bat
+!/run.bat
+!/unpack.bat
+!/README.md
+!/WebView2Loader.dll
+!/rust-vue-example-app/
+!/rust-vue-example-ui/
+
+/rust-vue-example-app/*
+!/rust-vue-example-app/src/
+!/rust-vue-example-app/Cargo.toml
+
+/rust-vue-example-ui/*
+!/rust-vue-example-ui/src/
+!/rust-vue-example-ui/env.d.ts
+!/rust-vue-example-ui/index.html
+!/rust-vue-example-ui/package.json
+!/rust-vue-example-ui/tsconfig.app.json
+!/rust-vue-example-ui/tsconfig.json
+!/rust-vue-example-ui/tsconfig.node.json
+!/rust-vue-example-ui/vite.config.ts
