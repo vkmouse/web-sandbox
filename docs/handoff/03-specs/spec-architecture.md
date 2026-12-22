@@ -14,7 +14,7 @@
 | 負責 | 內容 |
 |---|---|
 | Rust | 視窗（tao）、窗格版面與座標、每個 profile 的隔離資料、profiles 與 bookmarks 的儲存（JSON 或 SQLite）、所有驗證規則 |
-| 前端 | 左側 bar、網址列、狀態列、表單、確認對話框的畫面 |
+| 前端 | 左側 bar、網址列、表單、確認對話框的畫面 |
 | 溝通 | 前端只送指令（新增、編輯、刪除、切換版面），Rust 驗證並存檔後，把最新狀態推回前端 |
 
 驗證規則只在 Rust 實作一份，前端驗證僅作提示。
@@ -29,7 +29,7 @@
 
 同一個視窗內由下往上疊三層 webview：
 
-1. **shell**：Vue 主介面，整個視窗大，畫左側 bar、窗格網址列、狀態列。
+1. **shell**：Vue 主介面，整個視窗大，畫左側 bar、窗格網址列。
 2. **pages**：每個 profile 一個獨立 webview，各自的 `WebContext` 資料夾（cookie、localStorage 隔離），**不設 ipc handler**。
 3. **overlay**：Vue 彈出層（選單、表單、確認、Profiles 清單），整個視窗大、透明，平常隱藏，顯示時蓋在頁面之上。
 

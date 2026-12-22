@@ -9,8 +9,8 @@ import http.server, json, os, pathlib, re, socket, struct, subprocess, sys, temp
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 EXE = ROOT / 'web-sandbox-app/target/debug/web-sandbox-app'
 VNC = ('127.0.0.1', 5900)
-# 版面常數見 service/layout.rs：左側 bar 48、狀態列 24、窗格頂端網址列 24、間隔 1。
-BAR_W, STATUS_H, URL_H, GAP = 48, 24, 24, 1
+# 版面常數見 service/layout.rs：左側 bar 啟動時展開 220、窗格頂端網址列 24、間隔 1。
+BAR_W, URL_H, GAP = 220, 24, 1
 
 clicked = []
 
@@ -86,7 +86,11 @@ def check(name, ok, detail=''):
 
 def window_origin():
     """視窗內容區左上角在螢幕上的位置與大小。"""
-    out = subprocess.run(['xwininfo', '-name', 'web-sandbox'], capture_output=True, text=True).stdout
+    # 視窗沒有標題，用 WM_CLASS 找；同一類別還有隱藏的小視窗，取面積最大的那個。
+    tree = subprocess.run(['xwininfo', '-root', '-tree'], capture_output=True, text=True).stdout
+    found = re.findall(r'(0x[0-9a-f]+) [^\n]*\("web-sandbox-app" [^\n]*?\)\s+(\d+)x(\d+)', tree)
+    wid = max(found, key=lambda m: int(m[1]) * int(m[2]))[0]
+    out = subprocess.run(['xwininfo', '-id', wid], capture_output=True, text=True).stdout
     get = lambda label: int(re.search(label + r':\s+(-?\d+)', out).group(1))
     return get('Absolute upper-left X'), get('Absolute upper-left Y'), get('Width'), get('Height')
 
@@ -98,7 +102,7 @@ def target_of():
 
 time.sleep(3)
 ox, oy, w, h = window_origin()
-aw, ah = w - BAR_W, h - STATUS_H
+aw, ah = w - BAR_W, h
 cw = int((aw - GAP) // 2)
 y = oy + int(URL_H + (ah - URL_H) / 2)
 pane1 = (ox + BAR_W + cw // 2, y)

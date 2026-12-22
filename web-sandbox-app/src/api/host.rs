@@ -2,7 +2,7 @@
 //! 畫面上有什麼、點了會怎樣，都在 `service/workspace.rs`；這裡只照它回傳的 `Effects` 執行。
 //!
 //! 由下往上疊三層（gtk::Fixed 裡後加的在上面）：
-//!   1. shell   —— Vue 主介面，整個視窗大，畫左側 bar、窗格網址列、狀態列
+//!   1. shell   —— Vue 主介面，整個視窗大，畫左側 bar、窗格網址列
 //!   2. pages   —— 每個 bookmark 一個 WebView（第一次被點才建立），只佔窗格的頁面區，沒有 ipc handler。
 //!                 同一個 profile 的 bookmark 共用同一個 WebContext（同一組 cookie 與登入狀態）
 //!   3. overlay —— Vue 彈出層（選單、表單、確認），整個視窗大、透明，平常隱藏
@@ -31,11 +31,13 @@ use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 /// F11 防彈跳時間。
 const F11_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Windows：焦點在 WebView2 裡時按鍵不會到 tao 視窗，要向每個 WebView 監聽 F11。
+/// Windows：焦點在 WebView2 裡時按鍵不會到 tao 視窗，要向每個 WebView 監聽快捷鍵（F11、Ctrl+Tab）。
+/// 在這裡標記為已處理的按鍵，網頁內容收不到。
 #[cfg(windows)]
-fn watch_f11(webview: &WebView, proxy: &EventLoopProxy<UserEvent>) {
+fn watch_keys(webview: &WebView, proxy: &EventLoopProxy<UserEvent>) {
     use webview2_com::AcceleratorKeyPressedEventHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB};
     use wry::WebViewExtWindows;
     const VK_F11: u32 = 0x7A;
     let p = proxy.clone();
@@ -54,12 +56,20 @@ fn watch_f11(webview: &WebView, proxy: &EventLoopProxy<UserEvent>) {
                     let _ = p.send_event(UserEvent::ToggleFullscreen);
                 }
             }
+            // AltGr 是 Ctrl+Alt，所以 Alt 按著時不攔。
+            let held = |vk: u16| GetKeyState(vk as i32) < 0;
+            if key == u32::from(VK_TAB.0) && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && held(VK_CONTROL.0) && !held(VK_MENU.0) {
+                args.SetHandled(true)?;
+                if !status.WasKeyDown.as_bool() {
+                    let _ = p.send_event(UserEvent::CyclePane { back: held(VK_SHIFT.0) });
+                }
+            }
         }
         Ok(())
     }));
     let mut token = 0;
     if let Err(e) = unsafe { webview.controller().add_AcceleratorKeyPressed(&handler, &mut token) } {
-        dlog!("[host] 無法監聽 F11: {e}");
+        dlog!("[host] 無法監聽快捷鍵: {e}");
     }
 }
 
@@ -208,7 +218,7 @@ fn make_page(c: &Container, proxy: &EventLoopProxy<UserEvent>, ctx: &mut WebCont
     };
     let webview = c.build(builder);
     #[cfg(windows)]
-    watch_f11(&webview, proxy);
+    watch_keys(&webview, proxy);
 
     // 使用者點進頁面時，頁面 WebView 取得焦點：由 Rust 這邊偵測，讓該窗格變成「選取中」。
     #[cfg(target_os = "linux")]
@@ -235,6 +245,38 @@ fn make_page(c: &Container, proxy: &EventLoopProxy<UserEvent>, ctx: &mut WebCont
         }
     }
     Page { webview }
+}
+
+/// Linux：按鍵先到 GTK 主視窗，再轉給有焦點的 WebView。在視窗這層攔 Ctrl+Tab 並停止傳遞，
+/// 一處就涵蓋 shell、overlay 與所有頁面，網頁內容收不到（GTK 內建的 Ctrl+Tab 移焦點也一併擋掉）。
+#[cfg(target_os = "linux")]
+fn watch_cycle_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
+    use gtk::gdk::{keys::constants as key, ModifierType};
+    use std::{cell::Cell, rc::Rc};
+    use tao::platform::unix::WindowExtUnix;
+
+    let is_tab = |e: &gtk::gdk::EventKey| e.keyval() == key::Tab || e.keyval() == key::ISO_Left_Tab;
+    // 按住不放的重複按鍵不算。
+    let down = Rc::new(Cell::new(false));
+    let p = proxy.clone();
+    let pressed = down.clone();
+    window.gtk_window().connect_key_press_event(move |_, e| {
+        let state = e.state();
+        if !is_tab(e) || !state.contains(ModifierType::CONTROL_MASK) || state.contains(ModifierType::MOD1_MASK) {
+            return gtk::glib::Propagation::Proceed;
+        }
+        if !pressed.replace(true) {
+            let back = state.contains(ModifierType::SHIFT_MASK);
+            let _ = p.send_event(UserEvent::CyclePane { back });
+        }
+        gtk::glib::Propagation::Stop
+    });
+    window.gtk_window().connect_key_release_event(move |_, e| {
+        if is_tab(e) {
+            down.set(false);
+        }
+        gtk::glib::Propagation::Proceed
+    });
 }
 
 #[path = "host_mcp.rs"]
@@ -275,6 +317,31 @@ pub struct Host {
     last_f11: Option<Instant>,
 }
 
+/// 隱藏原生標題列左側的 icon。執行檔沒有自己的 icon，只要加上 DLGMODALFRAME 樣式，
+/// 系統就不會畫預設的那一個。已經有這個樣式時不做事。
+#[cfg(windows)]
+fn hide_titlebar_icon(window: &Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        WS_EX_DLGMODALFRAME,
+    };
+
+    let hwnd = HWND(window.hwnd() as _);
+    // SAFETY: hwnd 是還活著的主視窗；只在主執行緒呼叫。
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_DLGMODALFRAME.0 as isize;
+        if style & flag != 0 {
+            return;
+        }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | flag);
+        // 失敗時只是 icon 還在，不影響使用。
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 impl Host {
     pub fn new(window: Window, proxy: EventLoopProxy<UserEvent>, db_path: PathBuf, webviews_dir: PathBuf, seed: Data, mcp: bool) -> Host {
         let c = Container::new(window);
@@ -307,10 +374,15 @@ impl Host {
 
         #[cfg(windows)]
         for wv in [&shell, &overlay] {
-            watch_f11(wv, &proxy);
+            watch_keys(wv, &proxy);
         }
 
+        #[cfg(target_os = "linux")]
+        watch_cycle_keys(&c.window, &proxy);
+
         let host = Host { c, proxy, webviews_dir, ws, shell, overlay, pages: HashMap::new(), job: None, contexts: HashMap::new(), waits: Waits::default(), mcp, normal_size: size, last_f11: None };
+        #[cfg(windows)]
+        hide_titlebar_icon(&host.c.window);
         host.relayout_views();
         host.push_state();
         host
@@ -319,6 +391,9 @@ impl Host {
     // ---------- 視窗 ----------
 
     pub fn on_resize(&mut self) {
+        // tao 在最大化、全螢幕切換時會重寫視窗樣式，要補回去。
+        #[cfg(windows)]
+        hide_titlebar_icon(&self.c.window);
         let s = self.c.logical_size();
         // 視窗管理員可能自行退出全螢幕，版面要跟著復原。
         let left_fullscreen = self.ws.is_fullscreen() && self.c.window.fullscreen().is_none();
@@ -501,6 +576,16 @@ impl Host {
                 }
             }
             UserEvent::ToggleFullscreen => self.toggle_fullscreen(),
+            UserEvent::CyclePane { back } => {
+                let fx = self.ws.cycle_pane(back);
+                if fx.focus_page {
+                    self.apply(fx);
+                    // 空窗格沒有頁面可接焦點；交給 shell，免得打字還進到原本的頁面。
+                    if self.ws.focused_bookmark().is_none() {
+                        let _ = self.shell.focus();
+                    }
+                }
+            }
             UserEvent::PageFocus(id) => {
                 if self.ws.focus_bookmark(id) {
                     dlog!("[host] 頁面取得焦點 -> bookmark {id}");

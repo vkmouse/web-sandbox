@@ -4,7 +4,6 @@ use serde::Serialize;
 pub const BAR_W: f64 = 48.0;
 /// 側邊欄展開（顯示名稱）時的寬度。
 pub const BAR_W_OPEN: f64 = 220.0;
-pub const STATUS_H: f64 = 24.0;
 pub const URL_H: f64 = 24.0;
 const GAP: f64 = 1.0;
 
@@ -27,7 +26,7 @@ pub fn full(win_w: f64, win_h: f64) -> Rect {
 /// 每個窗格（含網址列）的矩形。視窗再小，寬高也不會是負的（GTK 會把負數當成「未設定」）。
 pub fn pane_rects(win_w: f64, win_h: f64, count: usize) -> Vec<Rect> {
     let aw = (win_w - BAR_W).max(0.0);
-    let ah = (win_h - STATUS_H).max(0.0);
+    let ah = win_h.max(0.0);
     let half = |total: f64| ((total - GAP) / 2.0).floor().max(0.0);
     let rest = |total: f64, first: f64| (total - first - GAP).max(0.0);
     match count {
@@ -54,15 +53,6 @@ pub fn page_rect(pane: Rect) -> Rect {
     r(pane.x, pane.y + URL_H, pane.w, (pane.h - URL_H).max(0.0))
 }
 
-/// 容得下 n 個 profile 的最小版面。
-pub fn fit_count(n: usize) -> usize {
-    match n {
-        0 | 1 => 1,
-        2 => 2,
-        _ => 4,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,9 +75,9 @@ mod tests {
     }
 
     #[test]
-    fn one_pane_fills_area_beside_bar_above_status() {
+    fn one_pane_fills_area_beside_bar() {
         let p = &pane_rects(1100.0, 700.0, 1)[0];
-        assert_eq!(*p, Rect { x: BAR_W, y: 0.0, w: 1100.0 - BAR_W, h: 700.0 - STATUS_H });
+        assert_eq!(*p, Rect { x: BAR_W, y: 0.0, w: 1100.0 - BAR_W, h: 700.0 });
     }
 
     #[test]
@@ -118,7 +108,7 @@ mod tests {
                 let panes = pane_rects(w, h, n);
                 for (i, a) in panes.iter().enumerate() {
                     assert!(a.x >= BAR_W && a.y >= 0.0, "{n} {w}x{h} #{i}");
-                    assert!(a.x + a.w <= w + 0.001 && a.y + a.h <= h - STATUS_H + 0.001, "{n} {w}x{h} #{i}");
+                    assert!(a.x + a.w <= w + 0.001 && a.y + a.h <= h + 0.001, "{n} {w}x{h} #{i}");
                     for b in &panes[i + 1..] {
                         assert!(!overlap(*a, *b), "{n} {w}x{h}");
                     }
@@ -142,13 +132,5 @@ mod tests {
         let p = page_rect(pane);
         assert_eq!(p, r(48.0, 10.0 + URL_H, 300.0, 200.0 - URL_H));
         assert_eq!(page_rect(r(0.0, 0.0, 50.0, 10.0)).h, 0.0);
-    }
-
-    #[test]
-    fn fit_count_picks_smallest_layout() {
-        assert_eq!(
-            [0, 1, 2, 3, 4, 9].map(fit_count),
-            [1, 1, 2, 4, 4, 4]
-        );
     }
 }

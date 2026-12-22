@@ -50,11 +50,10 @@ export function makeSnapshot(over: { overlay?: Overlay | null } & Partial<Omit<S
       width: 1100,
       height: 700,
       bar_w: 48,
-      status_h: 24,
       url_h: 24,
       panes: [
-        { index: 0, bookmark_id: 11, x: 48, y: 0, w: 525, h: 676, url: 'https://mail.example.com/inbox' },
-        { index: 1, bookmark_id: 13, x: 574, y: 0, w: 526, h: 676, url: '' },
+        { index: 0, bookmark_id: 11, x: 48, y: 0, w: 525, h: 700, url: 'https://mail.example.com/inbox' },
+        { index: 1, bookmark_id: 13, x: 574, y: 0, w: 526, h: 700, url: '' },
       ],
     },
     loaded: [11, 12, 13],

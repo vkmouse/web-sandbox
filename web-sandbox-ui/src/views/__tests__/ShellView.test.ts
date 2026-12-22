@@ -108,9 +108,9 @@ describe('左側 bar', () => {
     expect(bms(w)[2]?.attributes('title')).toBe('Video · Personal · 運行中（右鍵關閉）')
   })
 
-  it('bar 的高度是視窗高度扣掉狀態列', async () => {
+  it('bar 的高度等於視窗高度', async () => {
     const w = await show()
-    expect(w.find('.bar').attributes('style')).toContain('height: 676px')
+    expect(w.find('.bar').attributes('style')).toContain('height: 700px')
     expect(w.find('.bar').attributes('style')).toContain('width: 48px')
   })
 
@@ -192,40 +192,41 @@ describe('窗格', () => {
   })
 })
 
-describe('狀態列', () => {
-  it('左側留空，不寫任何文字', async () => {
+describe('版面切換鈕', () => {
+  it('沒有底部狀態列', async () => {
     const w = await show()
-    const left = w.find('.status').element.firstElementChild!
-    expect(left.textContent).toBe('')
+    expect(w.find('footer').exists()).toBe(false)
+    expect(w.find('.status').exists()).toBe(false)
   })
 
-  it('版面按鈕 1／2／4，目前的有 on 標記', async () => {
+  it('在側邊欄最上面，緊接在展開／摺疊鈕後面', async () => {
     const w = await show()
-    const btns = w.findAll('.status button')
-    expect(btns.map((b) => b.text())).toEqual(['1', '2', '4'])
-    expect(btns.map((b) => b.classes().includes('on'))).toEqual([false, true, false])
+    const btns = w.findAll('.bar .tools button')
+    expect(btns.map((b) => b.classes().includes('layout'))).toEqual([false, true])
   })
 
-  it('點版面按鈕送出 set_layout', async () => {
+  it('點擊依 1 → 2 → 4 → 1 循環送出 set_layout', async () => {
     const w = await show()
-    for (const n of ['1', '4']) {
-      await w.findAll('.status button').find((b) => b.text() === n)!.trigger('click')
+    for (const count of [1, 2, 4]) {
+      const s = makeSnapshot()
+      s.layout.count = count
+      push(s)
+      await nextTick()
+      expect(w.find('.layout').attributes('data-count')).toBe(String(count))
+      await w.find('.layout').trigger('click')
     }
     expect(sentCmd(pm, 'set_layout')).toEqual([
-      { cmd: 'set_layout', count: 1 },
+      { cmd: 'set_layout', count: 2 },
       { cmd: 'set_layout', count: 4 },
+      { cmd: 'set_layout', count: 1 },
     ])
   })
 
-  it('狀態列沒有 Profiles 按鈕（管理改從左側設定進去）', async () => {
-    const w = await show()
-    expect(w.find('.status').text()).not.toContain('Profiles')
-    expect(sentCmd(pm, 'open_profiles')).toEqual([])
-  })
-
-  it('狀態列貼在視窗底部', async () => {
-    const w = await show()
-    expect(w.find('.status').attributes('style')).toContain('top: 676px')
+  it('全螢幕時跟著側邊欄一起隱藏', async () => {
+    const s = makeSnapshot()
+    s.layout.fullscreen = true
+    const w = await show(s)
+    expect(w.find('.layout').exists()).toBe(false)
   })
 })
 

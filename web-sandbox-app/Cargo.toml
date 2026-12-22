@@ -34,7 +34,7 @@ cairo-rs = { version = "0.18", features = ["png"] }
 # Windows：監聽 WebView2 的焦點事件，版本要跟 wry 用的一致。
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"
-windows = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 opt-level = "s"

@@ -98,6 +98,8 @@ pub enum UserEvent {
     /// WebView2 取得焦點時視窗收不到按鍵，F11 由各 WebView 轉送。
     #[cfg_attr(not(windows), allow(dead_code))]
     ToggleFullscreen,
+    /// Ctrl+Tab／Ctrl+Shift+Tab：循環切換選取窗格。
+    CyclePane { back: bool },
     /// 匯出／匯入用的隱藏頁面：（序號, 載入完成的網址）。
     ProbeLoaded(u32, String),
     /// （序號, 腳本回傳值的 JSON）

@@ -17,6 +17,9 @@ const paneIndexOf = computed(() => {
 const focusedId = computed(() => snap.value?.layout.panes[snap.value.layout.focus]?.bookmark_id ?? null)
 const running = computed(() => new Set(snap.value?.loaded))
 
+/** 版面切換鈕的循環順序：1 → 2 → 4 → 1。 */
+const nextCount = computed(() => ({ 1: 2, 2: 4 })[snap.value?.layout.count ?? 0] ?? 1)
+
 /** 右鍵：關閉運行中的頁面。 */
 function closeBookmark(id: number) {
   if (running.value.has(id)) Bridge.send('close_bookmark', { id })
@@ -25,21 +28,36 @@ function closeBookmark(id: number) {
 
 <template>
   <div v-if="snap" class="root">
-    <!-- 左側 bar：列出 bookmark，圖示是名稱開頭字母，運行中的圖示是亮的：在畫面上的標出第幾格，在背景的標綠點；底部 ⚙ 開設定面板 -->
-    <nav v-if="!snap.layout.fullscreen" class="bar" :class="{ open: snap.layout.bar_expanded }" :style="{ width: snap.layout.bar_w + 'px', height: snap.layout.height - snap.layout.status_h + 'px' }">
-      <button
-        class="toggle"
-        :title="snap.layout.bar_expanded ? '摺疊側邊欄' : '展開側邊欄'"
-        :aria-label="snap.layout.bar_expanded ? '摺疊側邊欄' : '展開側邊欄'"
-        :aria-expanded="!!snap.layout.bar_expanded"
-        @click="Bridge.send('toggle_sidebar')"
-      >
-        <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
-          <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
-          <path d="M6 2.5v11" />
-          <rect v-if="snap.layout.bar_expanded" x="2" y="3" width="4" height="10" fill="currentColor" stroke="none" />
-        </svg>
-      </button>
+    <!-- 左側 bar：列出 bookmark，圖示是名稱開頭字母，運行中的圖示是亮的：在畫面上的標出第幾格，在背景的標綠點；最上面是展開／摺疊與版面切換鈕，底部 ⚙ 開設定面板 -->
+    <nav v-if="!snap.layout.fullscreen" class="bar" :class="{ open: snap.layout.bar_expanded }" :style="{ width: snap.layout.bar_w + 'px', height: snap.layout.height + 'px' }">
+      <div class="tools">
+        <button
+          class="toggle"
+          :title="snap.layout.bar_expanded ? '摺疊側邊欄' : '展開側邊欄'"
+          :aria-label="snap.layout.bar_expanded ? '摺疊側邊欄' : '展開側邊欄'"
+          :aria-expanded="!!snap.layout.bar_expanded"
+          @click="Bridge.send('toggle_sidebar')"
+        >
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
+            <path d="M6 2.5v11" />
+            <rect v-if="snap.layout.bar_expanded" x="2" y="3" width="4" height="10" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+        <button
+          class="toggle layout"
+          :title="`版面：${snap.layout.count} 格（點擊切換為 ${nextCount} 格）`"
+          :aria-label="`版面：${snap.layout.count} 格（點擊切換為 ${nextCount} 格）`"
+          :data-count="snap.layout.count"
+          @click="Bridge.send('set_layout', { count: nextCount })"
+        >
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
+            <path v-if="snap.layout.count > 1" d="M8 2.5v11" />
+            <path v-if="snap.layout.count === 4" d="M1.5 8h13" />
+          </svg>
+        </button>
+      </div>
       <button
         v-for="b in snap.bookmarks"
         :key="b.id"
@@ -84,20 +102,6 @@ function closeBookmark(id: number) {
       </div>
     </div>
 
-    <footer v-if="!snap.layout.fullscreen" class="status" :style="{ top: snap.layout.height - snap.layout.status_h + 'px', height: snap.layout.status_h + 'px' }">
-      <span></span>
-      <span class="r">
-        <span class="sep">Layout</span>
-        <button
-          v-for="n in [1, 2, 4]"
-          :key="n"
-          :class="{ on: snap.layout.count === n }"
-          @click="Bridge.send('set_layout', { count: n })"
-        >
-          {{ n }}
-        </button>
-      </span>
-    </footer>
   </div>
 </template>
 
@@ -117,6 +121,11 @@ function closeBookmark(id: number) {
   align-items: center;
   padding-top: 6px;
   overflow: hidden auto;
+}
+.tools {
+  flex: none;
+  display: flex;
+  flex-direction: column;
 }
 .toggle {
   flex: none;
@@ -138,7 +147,8 @@ function closeBookmark(id: number) {
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
-.bar.open .toggle {
+.bar.open .tools {
+  flex-direction: row;
   align-self: flex-start;
 }
 .bar.open .bm:not(.settings) {
@@ -262,49 +272,13 @@ function closeBookmark(id: number) {
   white-space: nowrap;
   overflow: hidden;
 }
-/* 選取中的窗格比照 VS Code 作用中分頁：上緣藍線加較亮的底，文字顏色與其他窗格相同。 */
+/* 選取中的窗格只用上緣藍色指示條區分，底色與文字顏色和其他窗格相同。 */
 .pane.focus .url {
-  background: #37373d;
   box-shadow: inset 0 2px var(--accent);
 }
 .empty {
   padding: 24px 16px;
   color: var(--muted);
   text-align: center;
-}
-.status {
-  position: absolute;
-  left: 0;
-  right: 0;
-  background: var(--bar);
-  border-top: 1px solid var(--line);
-  color: var(--text);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 8px;
-  font-size: 12px;
-}
-.status .r {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.status .sep {
-  margin-left: 8px;
-}
-.status button {
-  height: 18px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 3px;
-  background: none;
-  color: var(--text);
-  font-size: 12px;
-  cursor: pointer;
-}
-.status button.on {
-  background: var(--accent);
-  color: #fff;
 }
 </style>

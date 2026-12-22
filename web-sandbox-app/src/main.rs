@@ -15,8 +15,6 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::keyboard::KeyCode;
 use tao::window::WindowBuilder;
 
-const APP_NAME: &str = "web-sandbox";
-
 /// 資料庫檔與瀏覽資料夾都必須由環境變數指定，不做任何 fallback。
 /// SQLite 資料庫檔（profiles、bookmarks）。
 const ENV_DB_PATH: &str = "WEB_SANDBOX_DB_PATH";
@@ -125,12 +123,17 @@ fn main() {
     }
 
     let window = WindowBuilder::new()
-        .with_title(APP_NAME)
+        // 標題列不顯示應用程式名稱（icon 在 Host 裡隱藏）。
+        .with_title("")
         .with_inner_size(LogicalSize::new(1100.0, 700.0))
         .build(&event_loop)
         .expect("無法建立主視窗");
 
     let mut host = Host::new(window, proxy, db_path, webviews_dir, seed, mcp.is_some());
+
+    // Linux 的 Ctrl+Tab 在 Host 裡用 GTK 攔截，這裡不處理。
+    #[cfg(not(target_os = "linux"))]
+    let mut modifiers = tao::keyboard::ModifiersState::empty();
 
     event_loop.run(move |event, _target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -142,6 +145,15 @@ fn main() {
                 if key.physical_key == KeyCode::F11 && key.state == ElementState::Pressed && !key.repeat =>
             {
                 host.toggle_fullscreen()
+            }
+            // Ctrl+Tab：焦點在視窗本身時走這裡（焦點在 WebView 裡時由 Host 的監聽處理）。
+            #[cfg(not(target_os = "linux"))]
+            Event::WindowEvent { event: WindowEvent::ModifiersChanged(m), .. } => modifiers = m,
+            #[cfg(not(target_os = "linux"))]
+            Event::WindowEvent { event: WindowEvent::KeyboardInput { event: key, .. }, .. }
+                if key.physical_key == KeyCode::Tab && key.state == ElementState::Pressed && !key.repeat && modifiers.control_key() && !modifiers.alt_key() =>
+            {
+                host.on_user_event(UserEvent::CyclePane { back: modifiers.shift_key() })
             }
             Event::UserEvent(UserEvent::McpClosed) => *control_flow = ControlFlow::Exit,
             Event::UserEvent(ev) => host.on_user_event(ev),

@@ -114,16 +114,15 @@ pub struct Workspace {
     /// 頁面目前的網址（載入完成時由 Host 回報）。
     urls: HashMap<u32, String>,
     size: (f64, f64),
-    /// 側邊欄是否展開。
+    /// 側邊欄是否展開。啟動時展開，不存檔。
     bar_open: bool,
-    /// 全螢幕時只顯示網頁：側邊欄、網址列、狀態列都不留位置。
+    /// 全螢幕時只顯示網頁：側邊欄、網址列都不留位置。
     fullscreen: bool,
 }
 
 impl Workspace {
     pub fn new(store: Store, size: (f64, f64)) -> Workspace {
-        let count = layout::fit_count(store.data.bookmarks.len()).min(2);
-        Workspace { store, panes: [None; MAX_PANES], count, focus: 0, overlay: None, loaded: HashSet::new(), mcp_target: None, urls: HashMap::new(), size, bar_open: false, fullscreen: false }
+        Workspace { store, panes: [None; MAX_PANES], count: 1, focus: 0, overlay: None, loaded: HashSet::new(), mcp_target: None, urls: HashMap::new(), size, bar_open: true, fullscreen: false }
     }
 
     pub fn count(&self) -> usize {
@@ -169,8 +168,8 @@ impl Workspace {
     /// 目前版面的窗格矩形。
     fn pane_rects(&self) -> Vec<Rect> {
         if self.fullscreen {
-            // 把側邊欄與狀態列的空間加回去。
-            let mut rects = layout::pane_rects(self.size.0 + layout::BAR_W, self.size.1 + layout::STATUS_H, self.count);
+            // 把側邊欄的空間加回去。
+            let mut rects = layout::pane_rects(self.size.0 + layout::BAR_W, self.size.1, self.count);
             rects.iter_mut().for_each(|r| r.x -= layout::BAR_W);
             return rects;
         }
@@ -401,6 +400,16 @@ impl Workspace {
         }
         self.focus = index;
         Effects { focus_page: true, ..Default::default() }
+    }
+
+    /// Ctrl+Tab（`back` 是 Ctrl+Shift+Tab）：依窗格順序循環選取，空窗格也算一格。
+    /// 只有一格、或設定面板開著時不做事。
+    pub fn cycle_pane(&mut self, back: bool) -> Effects {
+        if self.overlay.is_some() || self.count < 2 {
+            return Effects::default();
+        }
+        let step = if back { self.count - 1 } else { 1 };
+        self.focus_pane((self.focus + step) % self.count)
     }
 
     /// 使用者點進某個頁面，頁面取得焦點。回傳選取窗格是否有變。
@@ -651,7 +660,7 @@ impl Workspace {
             "layout": {
                 "count": self.count, "focus": self.focus,
                 "width": self.size.0, "height": self.size.1,
-                "bar_w": self.bar_w(), "bar_expanded": self.bar_open, "fullscreen": self.fullscreen, "status_h": layout::STATUS_H, "url_h": layout::URL_H,
+                "bar_w": self.bar_w(), "bar_expanded": self.bar_open, "fullscreen": self.fullscreen, "url_h": layout::URL_H,
                 "panes": panes,
             },
             "overlay": self.overlay,
@@ -682,7 +691,10 @@ mod tests {
         store.save_bookmark(None, "Docs", "https://docs.example.com", Some(1)).unwrap(); // 12
         store.save_bookmark(None, "Video", "https://video.example.com", Some(2)).unwrap(); // 13
         store.save_bookmark(None, "Cart", "https://cart.example.com", Some(4)).unwrap(); // 14
-        Workspace::new(store, SIZE)
+        let mut w = Workspace::new(store, SIZE);
+        w.set_layout(2);
+        w.toggle_sidebar();
+        w
     }
 
     fn placed(w: &Workspace) -> Vec<u32> {
@@ -703,20 +715,24 @@ mod tests {
     #[test]
     fn starts_with_empty_panes_and_no_pages() {
         let w = ws();
-        assert_eq!((w.count(), w.focus()), (2, 0));
         assert_eq!(pane_bookmarks(&w), [None, None]);
         assert!(w.placements().is_empty());
         assert_eq!(w.focused_bookmark(), None);
     }
 
     #[test]
-    fn starts_with_one_pane_when_there_is_at_most_one_bookmark() {
-        assert_eq!(Workspace::new(Store::in_memory(Data::default()), SIZE).count(), 1);
+    fn starts_with_one_pane_and_open_sidebar_however_many_bookmarks() {
         let mut store = Store::in_memory(Data::default());
         store.add_profile("Only").unwrap();
         let p = store.data.profiles[0].id;
-        store.save_bookmark(None, "A", "https://a.example.com", Some(p)).unwrap();
-        assert_eq!(Workspace::new(store, SIZE).count(), 1);
+        for name in ["A", "B", "C"] {
+            store.save_bookmark(None, name, "https://a.example.com", Some(p)).unwrap();
+        }
+        for store in [Store::in_memory(Data::default()), store] {
+            let w = Workspace::new(store, SIZE);
+            assert_eq!((w.count(), w.focus(), w.bar_w()), (1, 0, layout::BAR_W_OPEN));
+            assert_eq!(w.snapshot()["layout"]["bar_expanded"], true);
+        }
     }
 
     #[test]
@@ -783,6 +799,31 @@ mod tests {
         w.open_bookmark(MAIL);
         w.set_layout(4);
         assert_eq!(pane_bookmarks(&w), [Some(MAIL as u64), None, None, None]);
+    }
+
+    #[test]
+    fn cycle_pane_wraps_both_ways_including_empty_panes() {
+        let mut w = ws();
+        w.set_layout(4);
+        for expected in [1, 2, 3, 0] {
+            assert!(w.cycle_pane(false).focus_page);
+            assert_eq!(w.focus(), expected);
+        }
+        for expected in [3, 2, 1, 0] {
+            w.cycle_pane(true);
+            assert_eq!(w.focus(), expected);
+        }
+    }
+
+    #[test]
+    fn cycle_pane_does_nothing_with_one_pane_or_open_panel() {
+        let mut w = ws();
+        w.open_manage(Tab::Bookmarks);
+        assert_eq!(w.cycle_pane(false), Effects::default());
+        w.close_overlay();
+        w.set_layout(1);
+        assert_eq!(w.cycle_pane(false), Effects::default());
+        assert_eq!(w.focus(), 0);
     }
 
     #[test]
