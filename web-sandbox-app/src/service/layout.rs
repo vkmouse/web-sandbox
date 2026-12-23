@@ -27,7 +27,7 @@ pub fn full(win_w: f64, win_h: f64) -> Rect {
     r(0.0, 0.0, win_w, win_h)
 }
 
-/// Win+方向鍵的方向。
+/// Ctrl+方向鍵的方向。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Left,

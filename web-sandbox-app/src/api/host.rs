@@ -13,8 +13,8 @@ use crate::infra::protocol;
 use crate::service::automation::{address, waits::Waits};
 use crate::service::cleanup;
 use crate::service::layout::{self, Rect};
-#[cfg(target_os = "linux")]
 use crate::service::layout::Direction;
+use crate::service::shortcut::{Arrows, Verdict};
 use crate::service::store::Store;
 use crate::service::transfer::ProfileFile;
 use crate::service::workspace::{Effects, Workspace};
@@ -33,13 +33,20 @@ use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 /// F11 防彈跳時間。
 const F11_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Windows：焦點在 WebView2 裡時按鍵不會到 tao 視窗，要向每個 WebView 監聽快捷鍵（F11、Ctrl+Tab、Ctrl+W）。
+// 移動窗格後焦點會換到別的 WebView，放開事件由它收到，所以狀態要跨 WebView 共用。
+#[cfg(windows)]
+thread_local! {
+    pub static ARROWS: std::cell::RefCell<Arrows> = Default::default();
+}
+
+/// Windows：焦點在 WebView2 裡時按鍵不會到 tao 視窗，要向每個 WebView 監聽快捷鍵（F11、Ctrl+Tab、Ctrl+W、Ctrl+方向鍵）。
 /// 在這裡標記為已處理的按鍵，網頁內容收不到。
 #[cfg(windows)]
 fn watch_keys(webview: &WebView, proxy: &EventLoopProxy<UserEvent>) {
     use webview2_com::AcceleratorKeyPressedEventHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB, VK_W};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP, VK_W};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_UP};
     use wry::WebViewExtWindows;
     const VK_F11: u32 = 0x7A;
     let p = proxy.clone();
@@ -56,6 +63,27 @@ fn watch_keys(webview: &WebView, proxy: &EventLoopProxy<UserEvent>) {
                 args.SetHandled(true)?;
                 if !status.WasKeyDown.as_bool() {
                     let _ = p.send_event(UserEvent::ToggleFullscreen);
+                }
+            }
+            let dir = [(VK_LEFT, Direction::Left), (VK_RIGHT, Direction::Right), (VK_UP, Direction::Up), (VK_DOWN, Direction::Down)]
+                .into_iter()
+                .find_map(|(vk, dir)| (key == u32::from(vk.0)).then_some(dir));
+            if let Some(dir) = dir {
+                let held = |vk: u16| GetKeyState(vk as i32) < 0;
+                let verdict = ARROWS.with_borrow_mut(|a| {
+                    if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                        a.press(dir, held(VK_CONTROL.0) && ![VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|k| held(k.0)))
+                    } else if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_UP {
+                        a.release(dir)
+                    } else {
+                        Verdict::Pass
+                    }
+                });
+                if verdict != Verdict::Pass {
+                    args.SetHandled(true)?;
+                }
+                if let Verdict::Move(dir) = verdict {
+                    let _ = p.send_event(UserEvent::MovePane(dir));
                 }
             }
             // AltGr 是 Ctrl+Alt，所以 Alt 按著時不攔。
@@ -300,25 +328,28 @@ fn make_page(c: &Container, proxy: &EventLoopProxy<UserEvent>, ctx: &mut WebCont
     Page { webview }
 }
 
-/// Linux：按鍵先到 GTK 主視窗，再轉給有焦點的 WebView。在視窗這層攔 Ctrl+Tab、Ctrl+W、Super(Win)+方向鍵並停止傳遞，
+/// Linux：按鍵先到 GTK 主視窗，再轉給有焦點的 WebView。在視窗這層攔 Ctrl+Tab、Ctrl+W、Ctrl+方向鍵並停止傳遞，
 /// 一處就涵蓋 shell、overlay 與所有頁面，網頁內容收不到（GTK 內建的 Ctrl+Tab 移焦點也一併擋掉）。
 #[cfg(target_os = "linux")]
 fn watch_shortcut_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
     use gtk::gdk::{keys::constants as key, ModifierType};
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
     use tao::platform::unix::WindowExtUnix;
 
     let is_tab = |e: &gtk::gdk::EventKey| e.keyval() == key::Tab || e.keyval() == key::ISO_Left_Tab;
     // Caps Lock 開著時 keyval 是大寫 W。
     let is_w = |e: &gtk::gdk::EventKey| e.keyval() == key::w || e.keyval() == key::W;
     let direction = |e: &gtk::gdk::EventKey| match e.keyval() {
-        k if k == key::Left => Some((Direction::Left, 1u8)),
-        k if k == key::Right => Some((Direction::Right, 2)),
-        k if k == key::Up => Some((Direction::Up, 4)),
-        k if k == key::Down => Some((Direction::Down, 8)),
+        k if k == key::Left => Some(Direction::Left),
+        k if k == key::Right => Some(Direction::Right),
+        k if k == key::Up => Some(Direction::Up),
+        k if k == key::Down => Some(Direction::Down),
         _ => None,
     };
-    let arrows = Rc::new(Cell::new(0u8));
+    let arrows = Rc::new(RefCell::new(Arrows::default()));
     let arrows_pressed = arrows.clone();
     // 按住不放的重複按鍵不算。
     let down = Rc::new((Cell::new(false), Cell::new(false)));
@@ -326,15 +357,15 @@ fn watch_shortcut_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
     let pressed = down.clone();
     window.gtk_window().connect_key_press_event(move |_, e| {
         let state = e.state();
-        // 只攔單純的 Super+方向鍵；加了 Ctrl、Alt、Shift 的組合留給系統或網頁。
-        // 視窗管理員若自己綁了 Super+方向鍵，按鍵到不了這裡。
-        let others = ModifierType::CONTROL_MASK | ModifierType::MOD1_MASK | ModifierType::SHIFT_MASK;
-        if state.intersects(ModifierType::SUPER_MASK | ModifierType::MOD4_MASK) && !state.intersects(others) {
-            if let Some((dir, bit)) = direction(e) {
-                if arrows_pressed.get() & bit == 0 {
-                    arrows_pressed.set(arrows_pressed.get() | bit);
-                    let _ = p.send_event(UserEvent::MovePane(dir));
-                }
+        if let Some(dir) = direction(e) {
+            // 只攔單純的 Ctrl+方向鍵；加了 Alt、Shift、Win(Super) 的組合留給系統或網頁。
+            let others = ModifierType::MOD1_MASK | ModifierType::SHIFT_MASK | ModifierType::SUPER_MASK | ModifierType::MOD4_MASK;
+            let ctrl_only = state.contains(ModifierType::CONTROL_MASK) && !state.intersects(others);
+            let verdict = arrows_pressed.borrow_mut().press(dir, ctrl_only);
+            if let Verdict::Move(dir) = verdict {
+                let _ = p.send_event(UserEvent::MovePane(dir));
+            }
+            if verdict != Verdict::Pass {
                 return gtk::glib::Propagation::Stop;
             }
         }
@@ -355,10 +386,8 @@ fn watch_shortcut_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
         gtk::glib::Propagation::Stop
     });
     window.gtk_window().connect_key_release_event(move |_, e| {
-        // 按下時攔掉的方向鍵，放開也要攔，網頁才不會收到落單的 keyup。
-        if let Some((_, bit)) = direction(e) {
-            if arrows.get() & bit != 0 {
-                arrows.set(arrows.get() & !bit);
+        if let Some(dir) = direction(e) {
+            if arrows.borrow_mut().release(dir) != Verdict::Pass {
                 return gtk::glib::Propagation::Stop;
             }
         }
@@ -447,8 +476,6 @@ impl Host {
 
         #[cfg(target_os = "linux")]
         watch_shortcut_keys(&c.window, &proxy);
-        #[cfg(windows)]
-        crate::infra::native::win_snap::install(&c.window, &proxy);
 
         let host = Host { c, proxy, webviews_dir, ws, shell, overlay, pages: HashMap::new(), job: None, contexts: HashMap::new(), waits: Waits::default(), mcp, normal_size: size, last_f11: None };
         host.relayout_views();

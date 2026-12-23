@@ -1,5 +1,12 @@
 # 變更記錄
 
+## 2026-12-23（移動窗格改用 Ctrl+方向鍵）
+- [修改] 移動窗格與分割版面的觸發鍵由 Win+方向鍵改成 Ctrl+方向鍵（Win 組合鍵會被系統或遠端環境吃掉），轉換表不變
+- [刪除] web-sandbox-app/src/infra/native/win_snap.rs：Win 低階鍵盤 hook
+- [新增] web-sandbox-app/src/service/shortcut.rs：Linux、Windows 共用的按鍵判定與測試
+- [修改] web-sandbox-app/src/api/host.rs、main.rs：攔截 Ctrl+方向鍵；網頁與輸入框不再收到這組按鍵（原本的逐字跳移失效）
+- Windows 與實機操作未驗證
+
 ## 2026-12-23（側邊欄重新設計）
 - [新增] web-sandbox-ui/src/views/BookmarkRow.vue：扁平列、固定列高、狀態固定位置、SVG 把手
 - [修改] web-sandbox-ui/src/views/ShellView.vue 與測試、style.css：改用列元件與 token；展開不再列 profile；1 格時不標編號

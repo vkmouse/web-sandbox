@@ -128,7 +128,7 @@ pub enum UserEvent {
     ToggleFullscreen,
     /// Ctrl+Tab／Ctrl+Shift+Tab：循環切換選取窗格。
     CyclePane { back: bool },
-    /// Win+方向鍵：移動選取窗格或分割版面。
+    /// Ctrl+方向鍵：移動選取窗格或分割版面。
     MovePane(Direction),
     /// Ctrl+W：關閉選取窗格的 bookmark。
     CloseCurrent,

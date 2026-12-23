@@ -142,7 +142,7 @@ fn main() {
 
     let mut host = Host::new(window, proxy, db_path, webviews_dir, seed, mcp.is_some());
 
-    // Linux 的 Ctrl+Tab、Ctrl+W 在 Host 裡用 GTK 攔截，這裡不處理。
+    // Linux 的 Ctrl+Tab、Ctrl+W、Ctrl+方向鍵在 Host 裡用 GTK 攔截，這裡不處理。
     #[cfg(not(target_os = "linux"))]
     let mut modifiers = tao::keyboard::ModifiersState::empty();
 
@@ -177,6 +177,27 @@ fn main() {
                     && !modifiers.shift_key() =>
             {
                 host.on_user_event(UserEvent::CloseCurrent)
+            }
+            // Ctrl+方向鍵：同上。
+            #[cfg(windows)]
+            Event::WindowEvent { event: WindowEvent::KeyboardInput { event: key, .. }, .. }
+                if matches!(key.physical_key, KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::ArrowUp | KeyCode::ArrowDown) =>
+            {
+                use service::layout::Direction;
+                let dir = match key.physical_key {
+                    KeyCode::ArrowLeft => Direction::Left,
+                    KeyCode::ArrowRight => Direction::Right,
+                    KeyCode::ArrowUp => Direction::Up,
+                    _ => Direction::Down,
+                };
+                let ctrl_only = modifiers.control_key() && !modifiers.alt_key() && !modifiers.shift_key() && !modifiers.super_key();
+                let verdict = api::host::ARROWS.with_borrow_mut(|a| match key.state {
+                    ElementState::Pressed => a.press(dir, ctrl_only),
+                    _ => a.release(dir),
+                });
+                if let service::shortcut::Verdict::Move(dir) = verdict {
+                    host.on_user_event(UserEvent::MovePane(dir));
+                }
             }
             Event::UserEvent(UserEvent::McpClosed | UserEvent::CloseWindow) => *control_flow = ControlFlow::Exit,
             Event::UserEvent(ev) => host.on_user_event(ev),

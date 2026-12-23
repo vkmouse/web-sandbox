@@ -464,7 +464,7 @@ impl Workspace {
         self.focus_pane((self.focus + step) % self.count)
     }
 
-    /// Win+方向鍵：移動選取的窗格或分割版面，規則見 `layout::move_selected`。
+    /// Ctrl+方向鍵：移動選取的窗格或分割版面，規則見 `layout::move_selected`。
     /// 設定面板開著、或往邊界推時不做事。
     pub fn move_pane(&mut self, dir: Direction) -> Effects {
         if self.overlay.is_some() {
