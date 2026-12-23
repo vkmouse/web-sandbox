@@ -27,6 +27,50 @@ pub fn full(win_w: f64, win_h: f64) -> Rect {
     r(0.0, 0.0, win_w, win_h)
 }
 
+/// Win+方向鍵的方向。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// 把選取的窗格往 `dir` 移動，回傳新的（格數, 選取格, 各格內容）；`None` 表示不動。
+/// 格子順序：2 格是左、右；4 格是左上、右上、左下、右下。空格跟有內容的格子規則相同。
+/// - 1 格：左右分成 2 格，內容跟著到那一側；上下不動。
+/// - 2 格：左右與另一格交換；上下分成 4 格，兩格留在同一列。
+/// - 4 格：與相鄰格交換。
+/// 往邊界推不動，沒有任何移動會縮減格數。
+pub fn move_selected<T: Copy>(count: usize, focus: usize, panes: [Option<T>; 4], dir: Direction) -> Option<(usize, usize, [Option<T>; 4])> {
+    use Direction::{Down, Left, Right, Up};
+    let mut next = [None; 4];
+    match (count, dir) {
+        (1, Left | Right) => {
+            let to = usize::from(dir == Right);
+            next[to] = panes[0];
+            Some((2, to, next))
+        }
+        (2, Up | Down) => {
+            let row = if dir == Down { 2 } else { 0 };
+            next[row] = panes[0];
+            next[row + 1] = panes[1];
+            Some((4, row + focus, next))
+        }
+        (2, Left | Right) | (4, _) => {
+            // 格號的 bit 0 是欄、bit 1 是列。
+            let bit = if matches!(dir, Left | Right) { 1 } else { 2 };
+            if (focus & bit != 0) == matches!(dir, Right | Down) {
+                return None;
+            }
+            next = panes;
+            next.swap(focus, focus ^ bit);
+            Some((count, focus ^ bit, next))
+        }
+        _ => None,
+    }
+}
+
 /// 每個窗格（含網址列）的矩形。視窗再小，寬高也不會是負的（GTK 會把負數當成「未設定」）。
 pub fn pane_rects(win_w: f64, win_h: f64, count: usize) -> Vec<Rect> {
     let aw = (win_w - BAR_W).max(0.0);
@@ -63,6 +107,42 @@ mod tests {
 
     fn overlap(a: Rect, b: Rect) -> bool {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    /// 完整轉換表。A 是選取格原本的內容，`.` 是空格；`-` 是不動。欄位順序：左、右、上、下。
+    #[test]
+    fn move_selected_covers_every_state_and_direction() {
+        use Direction::{Down, Left, Right, Up};
+        let table: [(&str, usize, [&str; 4]); 7] = [
+            ("A", 0, ["A.:0", ".A:1", "-", "-"]),
+            ("AB", 0, ["-", "BA:1", "AB..:0", "..AB:2"]),
+            ("BA", 1, ["AB:0", "-", "BA..:1", "..BA:3"]),
+            ("ABCD", 0, ["-", "BACD:1", "-", "CBAD:2"]),
+            ("BACD", 1, ["ABCD:0", "-", "-", "BDCA:3"]),
+            ("BCAD", 2, ["-", "BCDA:3", "ACBD:0", "-"]),
+            ("BCDA", 3, ["BCAD:2", "-", "BADC:1", "-"]),
+        ];
+        let parse = |s: &str| {
+            let mut panes = [None; 4];
+            for (slot, c) in panes.iter_mut().zip(s.chars()) {
+                *slot = (c != '.').then_some(c);
+            }
+            panes
+        };
+        for (from, focus, row) in table {
+            for (dir, want) in [Left, Right, Up, Down].into_iter().zip(row) {
+                let got = move_selected(from.len(), focus, parse(from), dir);
+                let want = want.split_once(':').map(|(s, f)| (s.len(), f.parse().unwrap(), parse(s)));
+                assert_eq!(got, want, "{from} 選取 {focus} {dir:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn move_selected_keeps_content_and_focus_rules_with_empty_panes() {
+        let (count, focus, panes) = move_selected(2, 1, [Some(1), None, None, None], Direction::Left).unwrap();
+        assert_eq!((count, focus, panes), (2, 0, [None, Some(1), None, None]));
+        assert_eq!(move_selected::<u32>(1, 0, [None; 4], Direction::Right), Some((2, 1, [None; 4])));
     }
 
     #[test]

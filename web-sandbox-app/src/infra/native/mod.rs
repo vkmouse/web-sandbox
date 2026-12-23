@@ -3,6 +3,8 @@
 //! Linux 沒有 CDP，用 WebKitGTK 截圖、用頁面腳本模擬按鍵與點擊（`linux.rs`）。
 use crate::service::automation::keys::KeySpec;
 
+#[cfg(any(windows, test))]
+pub mod win_snap;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

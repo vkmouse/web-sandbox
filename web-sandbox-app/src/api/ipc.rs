@@ -1,5 +1,6 @@
 use crate::api::mcp::McpCall;
 use crate::infra::debug::dlog;
+use crate::service::layout::Direction;
 use crate::service::workspace::Tab;
 use serde::Deserialize;
 use tao::event_loop::EventLoopProxy;
@@ -127,6 +128,8 @@ pub enum UserEvent {
     ToggleFullscreen,
     /// Ctrl+Tab／Ctrl+Shift+Tab：循環切換選取窗格。
     CyclePane { back: bool },
+    /// Win+方向鍵：移動選取窗格或分割版面。
+    MovePane(Direction),
     /// Ctrl+W：關閉選取窗格的 bookmark。
     CloseCurrent,
     /// 匯出／匯入用的隱藏頁面：（序號, 載入完成的網址）。

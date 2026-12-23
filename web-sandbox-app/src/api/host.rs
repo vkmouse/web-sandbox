@@ -13,6 +13,8 @@ use crate::infra::protocol;
 use crate::service::automation::{address, waits::Waits};
 use crate::service::cleanup;
 use crate::service::layout::{self, Rect};
+#[cfg(target_os = "linux")]
+use crate::service::layout::Direction;
 use crate::service::store::Store;
 use crate::service::transfer::ProfileFile;
 use crate::service::workspace::{Effects, Workspace};
@@ -298,7 +300,7 @@ fn make_page(c: &Container, proxy: &EventLoopProxy<UserEvent>, ctx: &mut WebCont
     Page { webview }
 }
 
-/// Linux：按鍵先到 GTK 主視窗，再轉給有焦點的 WebView。在視窗這層攔 Ctrl+Tab、Ctrl+W 並停止傳遞，
+/// Linux：按鍵先到 GTK 主視窗，再轉給有焦點的 WebView。在視窗這層攔 Ctrl+Tab、Ctrl+W、Super(Win)+方向鍵並停止傳遞，
 /// 一處就涵蓋 shell、overlay 與所有頁面，網頁內容收不到（GTK 內建的 Ctrl+Tab 移焦點也一併擋掉）。
 #[cfg(target_os = "linux")]
 fn watch_shortcut_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
@@ -309,12 +311,33 @@ fn watch_shortcut_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
     let is_tab = |e: &gtk::gdk::EventKey| e.keyval() == key::Tab || e.keyval() == key::ISO_Left_Tab;
     // Caps Lock 開著時 keyval 是大寫 W。
     let is_w = |e: &gtk::gdk::EventKey| e.keyval() == key::w || e.keyval() == key::W;
+    let direction = |e: &gtk::gdk::EventKey| match e.keyval() {
+        k if k == key::Left => Some((Direction::Left, 1u8)),
+        k if k == key::Right => Some((Direction::Right, 2)),
+        k if k == key::Up => Some((Direction::Up, 4)),
+        k if k == key::Down => Some((Direction::Down, 8)),
+        _ => None,
+    };
+    let arrows = Rc::new(Cell::new(0u8));
+    let arrows_pressed = arrows.clone();
     // 按住不放的重複按鍵不算。
     let down = Rc::new((Cell::new(false), Cell::new(false)));
     let p = proxy.clone();
     let pressed = down.clone();
     window.gtk_window().connect_key_press_event(move |_, e| {
         let state = e.state();
+        // 只攔單純的 Super+方向鍵；加了 Ctrl、Alt、Shift 的組合留給系統或網頁。
+        // 視窗管理員若自己綁了 Super+方向鍵，按鍵到不了這裡。
+        let others = ModifierType::CONTROL_MASK | ModifierType::MOD1_MASK | ModifierType::SHIFT_MASK;
+        if state.intersects(ModifierType::SUPER_MASK | ModifierType::MOD4_MASK) && !state.intersects(others) {
+            if let Some((dir, bit)) = direction(e) {
+                if arrows_pressed.get() & bit == 0 {
+                    arrows_pressed.set(arrows_pressed.get() | bit);
+                    let _ = p.send_event(UserEvent::MovePane(dir));
+                }
+                return gtk::glib::Propagation::Stop;
+            }
+        }
         if !state.contains(ModifierType::CONTROL_MASK) || state.contains(ModifierType::MOD1_MASK) {
             return gtk::glib::Propagation::Proceed;
         }
@@ -332,6 +355,13 @@ fn watch_shortcut_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
         gtk::glib::Propagation::Stop
     });
     window.gtk_window().connect_key_release_event(move |_, e| {
+        // 按下時攔掉的方向鍵，放開也要攔，網頁才不會收到落單的 keyup。
+        if let Some((_, bit)) = direction(e) {
+            if arrows.get() & bit != 0 {
+                arrows.set(arrows.get() & !bit);
+                return gtk::glib::Propagation::Stop;
+            }
+        }
         if is_tab(e) {
             down.0.set(false);
         }
@@ -417,6 +447,8 @@ impl Host {
 
         #[cfg(target_os = "linux")]
         watch_shortcut_keys(&c.window, &proxy);
+        #[cfg(windows)]
+        crate::infra::native::win_snap::install(&c.window, &proxy);
 
         let host = Host { c, proxy, webviews_dir, ws, shell, overlay, pages: HashMap::new(), job: None, contexts: HashMap::new(), waits: Waits::default(), mcp, normal_size: size, last_f11: None };
         host.relayout_views();
@@ -638,6 +670,16 @@ impl Host {
                 if fx.focus_page {
                     self.apply(fx);
                     // 空窗格沒有頁面可接焦點；交給 shell，免得打字還進到原本的頁面。
+                    if self.ws.focused_bookmark().is_none() {
+                        let _ = self.shell.focus();
+                    }
+                }
+            }
+            UserEvent::MovePane(dir) => {
+                let fx = self.ws.move_pane(dir);
+                if fx.relayout {
+                    self.apply(fx);
+                    // 同 CyclePane：移到的是空窗格時，焦點交給 shell。
                     if self.ws.focused_bookmark().is_none() {
                         let _ = self.shell.focus();
                     }

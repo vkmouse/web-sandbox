@@ -9,7 +9,7 @@
 //! Host 收到指令後呼叫這裡的方法；這裡改完狀態，回傳 `Effects` 告訴 Host 要對 WebView 做什麼
 //! （重新擺放、建立或移除頁面、導向新網址、顯示或隱藏彈出層、把焦點還給頁面）。
 use crate::service::automation::address;
-use crate::service::layout::{self, Rect};
+use crate::service::layout::{self, Direction, Rect};
 use crate::service::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -462,6 +462,19 @@ impl Workspace {
         }
         let step = if back { self.count - 1 } else { 1 };
         self.focus_pane((self.focus + step) % self.count)
+    }
+
+    /// Win+方向鍵：移動選取的窗格或分割版面，規則見 `layout::move_selected`。
+    /// 設定面板開著、或往邊界推時不做事。
+    pub fn move_pane(&mut self, dir: Direction) -> Effects {
+        if self.overlay.is_some() {
+            return Effects::default();
+        }
+        let Some((count, focus, panes)) = layout::move_selected(self.count, self.focus, self.panes, dir) else {
+            return Effects::default();
+        };
+        (self.count, self.focus, self.panes) = (count, focus, panes);
+        Effects { relayout: true, focus_page: true, ..Default::default() }
     }
 
     /// 使用者點進某個頁面，頁面取得焦點。回傳選取窗格是否有變。
@@ -965,6 +978,34 @@ mod tests {
         w.set_layout(1);
         assert_eq!(w.cycle_pane(false), Effects::default());
         assert_eq!(w.focus(), 0);
+    }
+
+    #[test]
+    fn move_pane_splits_and_swaps_without_reloading_pages() {
+        let mut w = ws();
+        w.set_layout(1);
+        w.open_bookmark(MAIL);
+        let moved = Effects { relayout: true, focus_page: true, ..Default::default() };
+        assert_eq!(w.move_pane(Direction::Right), moved);
+        assert_eq!(pane_bookmarks(&w), [None, Some(MAIL as u64)]);
+        w.focus_pane(0);
+        w.open_bookmark(DOCS);
+        assert_eq!(w.move_pane(Direction::Down), moved);
+        assert_eq!(pane_bookmarks(&w), [None, None, Some(DOCS as u64), Some(MAIL as u64)]);
+        assert_eq!((w.count(), w.focus()), (4, 2));
+        assert_eq!(w.move_pane(Direction::Left), Effects::default());
+        assert_eq!(w.move_pane(Direction::Right), moved);
+        assert_eq!(w.focused_bookmark(), Some(DOCS));
+        assert!(w.is_loaded(MAIL) && w.is_loaded(DOCS));
+        assert_eq!(placed(&w), [MAIL, DOCS]);
+    }
+
+    #[test]
+    fn move_pane_does_nothing_while_a_panel_is_open() {
+        let mut w = ws();
+        w.open_manage(Tab::Bookmarks);
+        assert_eq!(w.move_pane(Direction::Right), Effects::default());
+        assert_eq!((w.count(), w.focus()), (2, 0));
     }
 
     #[test]
