@@ -43,7 +43,7 @@ const name = ref('')
 const url = ref('')
 const alias = ref('')
 /** 與 Rust 的 `ALIAS_MAX_CHARS` 相同。用字元數驗證而不用 maxlength：maxlength 算 UTF-16，emoji 會算成 2。 */
-const ALIAS_MAX = 8
+const ALIAS_MAX = 3
 const aliasTooLong = computed(() => tab.value === 'bookmarks' && [...alias.value.trim()].length > ALIAS_MAX)
 const profileId = ref<number | null>(null)
 const nameInput = ref<HTMLInputElement | null>(null)

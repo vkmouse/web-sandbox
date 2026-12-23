@@ -348,7 +348,7 @@ function closeBookmark(id: number) {
 }
 .settings {
   flex: none;
-  height: var(--row-collapsed);
+  height: var(--row-h);
   margin-top: auto;
   padding: 0;
   border: 0;
@@ -356,13 +356,13 @@ function closeBookmark(id: number) {
   color: var(--muted);
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  padding-left: calc(var(--grip-w) + 4px);
   cursor: pointer;
 }
 .bar.open .settings {
-  height: var(--row-open);
   justify-content: flex-start;
-  padding-left: calc(var(--grip-w) + 6px);
+  padding-left: calc(var(--grip-w) + 4px);
 }
 .settings:hover {
   background: var(--hover);

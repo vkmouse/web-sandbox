@@ -19,6 +19,7 @@ async function show(snapshot: Snapshot = makeSnapshot()): Promise<VueWrapper> {
 }
 
 const bms = (w: VueWrapper) => w.findAll('.bm')
+const rows = (w: VueWrapper) => w.findAll('.row')
 
 describe('ShellView 載入', () => {
   it('掛載時送出 ready', () => {
@@ -91,13 +92,13 @@ describe('左側 bar', () => {
   it('同一個 profile 的兩個 bookmark 各自判斷，不會因為 profile 相同而一起標窗格', async () => {
     const w = await show()
     // Mail 與 Docs 都屬於 Work，但只有 Mail 在窗格裡。
-    expect(bms(w)[0]!.find('.idx').exists()).toBe(true)
-    expect(bms(w)[1]!.find('.idx').exists()).toBe(false)
+    expect(rows(w)[0]!.find('.idx').exists()).toBe(true)
+    expect(rows(w)[1]!.find('.idx').exists()).toBe(false)
   })
 
   it('在窗格裡的 bookmark 標出它在第幾格，其他沒有編號', async () => {
     const w = await show()
-    expect(bms(w).map((b) => b.find('.idx').exists() && b.find('.idx').text())).toEqual(['1', false, '2', false])
+    expect(rows(w).map((b) => b.find('.idx').exists() && b.find('.idx').text())).toEqual(['1', false, '2', false])
   })
 
   it('只有一格時不標編號，背景運行仍標綠點', async () => {
@@ -106,13 +107,13 @@ describe('左側 bar', () => {
     s.layout.panes = [s.layout.panes[0]!]
     const w = await show(s)
     expect(w.find('.idx').exists()).toBe(false)
-    expect(bms(w)[0]!.find('.live').exists()).toBe(false)
-    expect(bms(w)[1]!.find('.live').exists()).toBe(true)
+    expect(rows(w)[0]!.find('.live').exists()).toBe(false)
+    expect(rows(w)[1]!.find('.live').exists()).toBe(true)
   })
 
   it('背景運行的標綠點；在窗格裡的只標編號、沒開過的什麼都不標', async () => {
     const w = await show()
-    expect(bms(w).map((b) => b.find('.live').exists())).toEqual([false, true, false, false])
+    expect(rows(w).map((b) => b.find('.live').exists())).toEqual([false, true, false, false])
   })
 
   it('只有選取窗格裡的那個 bookmark 有 act 標記', async () => {
@@ -143,7 +144,7 @@ describe('左側 bar', () => {
     const w = await show()
     expect(w.find('.bar').attributes('style')).toContain('height: 668px')
     expect(w.find('.bar').attributes('style')).toContain('top: 32px')
-    expect(w.find('.bar').attributes('style')).toContain('width: 48px')
+    expect(w.find('.bar').attributes('style')).toContain('width: 64px')
   })
 
   it('點 bookmark 送出 open_bookmark', async () => {

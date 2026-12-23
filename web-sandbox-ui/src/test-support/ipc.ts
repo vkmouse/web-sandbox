@@ -49,7 +49,7 @@ export function makeSnapshot(over: { overlay?: Overlay | null } & Partial<Omit<S
       focus: 0,
       width: 1100,
       height: 700,
-      bar_w: 48,
+      bar_w: 64,
       url_h: 24,
       title_h: 32,
       panes: [

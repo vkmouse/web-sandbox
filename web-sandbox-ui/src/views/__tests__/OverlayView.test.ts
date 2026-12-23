@@ -322,25 +322,25 @@ describe('Bookmark 別名', () => {
     const w = await show(bm(), withAlias)
     expect(val(w, '.f-alias')).toBe('gm')
     expect(isDisabled(w, 'button.save')).toBe(true)
-    await w.find('.f-alias').setValue('mail')
+    await w.find('.f-alias').setValue('ml')
     await w.find('button.save').trigger('click')
     expect(sentCmd(pm, 'save_bookmark')).toEqual([
-      { cmd: 'save_bookmark', id: 11, name: 'Mail', url: 'https://mail.example.com', profile_id: 1, alias: 'mail' },
+      { cmd: 'save_bookmark', id: 11, name: 'Mail', url: 'https://mail.example.com', profile_id: 1, alias: 'ml' },
     ])
   })
 
-  it('超過 8 字：顯示錯誤、不能儲存，Enter 也不送', async () => {
+  it('超過 3 字：顯示錯誤、不能儲存，Enter 也不送', async () => {
     const w = await show(bm())
-    await w.find('.f-alias').setValue('123456789')
+    await w.find('.f-alias').setValue('1234')
     expect(w.find('.alias-err').exists()).toBe(true)
     expect(isDisabled(w, 'button.save')).toBe(true)
     await w.find('.f-alias').trigger('keydown', { key: 'Enter' })
     expect(sentCmd(pm, 'save_bookmark')).toEqual([])
   })
 
-  it('以字元數計算：8 個 emoji 可以', async () => {
+  it('以字元數計算：3 個 emoji 可以', async () => {
     const w = await show(bm())
-    await w.find('.f-alias').setValue('🙂'.repeat(8))
+    await w.find('.f-alias').setValue('🙂'.repeat(3))
     expect(w.find('.alias-err').exists()).toBe(false)
     expect(isDisabled(w, 'button.save')).toBe(false)
   })

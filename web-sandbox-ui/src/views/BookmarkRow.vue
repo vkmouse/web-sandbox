@@ -18,41 +18,39 @@ defineEmits<{ open: []; close: []; drag: [e: PointerEvent] }>()
 </script>
 
 <template>
-  <div class="row" :class="{ open: expanded, act: active, dragged }" :data-id="id">
-    <button
-      v-if="expanded"
-      class="grip"
-      :disabled="disabled"
-      title="拖曳排序（Alt+↑/↓ 移動）"
-      :aria-label="`排序 ${label}：拖曳，或按 Alt+上下鍵`"
-      @pointerdown="$emit('drag', $event)"
-      @contextmenu.prevent
-    >
-      <svg viewBox="0 0 8 14" width="8" height="14" fill="currentColor" aria-hidden="true">
-        <path d="M0 1h3v3H0zM5 1h3v3H5zM0 5.5h3v3H0zM5 5.5h3v3H5zM0 10h3v3H0zM5 10h3v3H5z" />
-      </svg>
-    </button>
+  <div class="row" :class="{ act: active, dragged }" :data-id="id">
+    <!-- 左欄固定寬：狀態標記在這裡，展開時把手 hover 覆蓋同一位置，別名不位移。 -->
+    <span class="lead">
+      <span v-if="pane !== null" class="idx">{{ pane }}</span>
+      <span v-else-if="background" class="live"></span>
+      <button
+        v-if="expanded"
+        class="grip"
+        :disabled="disabled"
+        title="拖曳排序（Alt+↑/↓ 移動）"
+        :aria-label="`排序 ${label}：拖曳，或按 Alt+上下鍵`"
+        @pointerdown="$emit('drag', $event)"
+        @contextmenu.prevent
+      >
+        <svg viewBox="0 0 8 14" width="8" height="14" fill="currentColor" aria-hidden="true">
+          <path d="M0 1h3v3H0zM5 1h3v3H5zM0 5.5h3v3H0zM5 5.5h3v3H5zM0 10h3v3H0zM5 10h3v3H5z" />
+        </svg>
+      </button>
+    </span>
     <button class="bm" :class="{ run: running, act: active }" :title="title" @click="$emit('open')" @contextmenu.prevent="$emit('close')">
       <span class="alias">{{ label }}</span>
-      <span class="mark">
-        <span v-if="pane !== null" class="idx">{{ pane }}</span>
-        <span v-else-if="background" class="live"></span>
-      </span>
     </button>
   </div>
 </template>
 
 <style scoped>
-/* 列本身負責底色與選取線，把手與按鈕都在列內。 */
+/* 摺疊與展開同一列高、同一左欄、同一字級：別名位置不隨切換跳動。 */
 .row {
   display: flex;
   flex: none;
   align-self: stretch;
-  height: var(--row-collapsed);
+  height: var(--row-h);
   border-left: 2px solid transparent;
-}
-.row.open {
-  height: var(--row-open);
 }
 .row:hover {
   background: var(--hover);
@@ -76,14 +74,24 @@ button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
-/* 把手只在需要時出現；保留寬度，出現時文字不位移。 */
-.grip {
+.lead {
+  position: relative;
   flex: none;
   width: var(--grip-w);
   display: flex;
   align-items: center;
   justify-content: center;
+  color: var(--muted);
+}
+/* 把手只在需要時出現，覆蓋狀態標記，不推擠文字。 */
+.grip {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text);
+  background: inherit;
   opacity: 0;
   cursor: grab;
   touch-action: none;
@@ -99,12 +107,10 @@ button:focus-visible {
   opacity: 0;
   cursor: default;
 }
-/* 摺疊：別名在上、狀態在下，兩者各有固定空間，不會互相覆蓋。 */
 .bm {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   color: var(--text-off);
 }
@@ -114,45 +120,15 @@ button:focus-visible {
 .bm.act {
   color: var(--text-strong);
 }
-/* 48px 寬、10px 字、3 行，可放下 8 個中日韓字。 */
+/* 別名最多 3 字，摺疊寬 64px 扣除左欄後放得下 3 個中文字。 */
 .alias {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  padding: 0 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-size: 10px;
-  line-height: 11px;
-}
-.mark {
-  flex: none;
-  height: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-/* 展開：單行，狀態固定在右側欄位。 */
-.open .bm {
-  flex-direction: row;
-  align-items: center;
-}
-.open .alias {
-  display: block;
   padding: 0 4px;
   text-align: left;
   white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
   font-size: 13px;
   line-height: 18px;
-}
-.open .mark {
-  width: var(--mark-w);
-  height: 100%;
 }
 .idx {
   min-width: 12px;

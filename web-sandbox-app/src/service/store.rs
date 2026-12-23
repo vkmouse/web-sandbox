@@ -7,8 +7,9 @@ use rusqlite::{params, Connection, ErrorCode};
 use std::path::{Path, PathBuf};
 
 pub const NAME_MAX_CHARS: usize = 40;
-/// 別名上限：摺疊側邊欄寬 48px，8 個英數字或兩行各 4 個中文字放得下。前端 `OverlayView.vue` 有同一個數字。
-pub const ALIAS_MAX_CHARS: usize = 8;
+/// 別名上限 3 字：摺疊與展開同字級、同位置顯示，不跳動。前端 `OverlayView.vue` 有同一個數字。
+/// 既有超過 3 字的別名不截斷、不改資料，顯示時省略，編輯儲存時才要求改到 3 字內。
+pub const ALIAS_MAX_CHARS: usize = 3;
 
 /// 資料表。`profile_id` 有外鍵，所以刪 profile 前要先刪它底下的 bookmark（見 `delete_profile`）。
 const SCHEMA: &str = "
@@ -670,12 +671,12 @@ mod tests {
         let id = s.save_bookmark(None, "Claude (gmail)", "https://c.com", Some(1), None).unwrap();
         assert_eq!(alias_of(&s, id), "");
         let n = s.data.bookmarks.len();
-        assert!(s.save_bookmark(None, "B", "https://b.com", Some(1), Some("123456789")).is_err());
+        assert!(s.save_bookmark(None, "B", "https://b.com", Some(1), Some("1234")).is_err());
         assert_eq!(s.data.bookmarks.len(), n);
-        assert!(s.save_bookmark(Some(id), "Claude", "https://c.com", Some(1), Some("一二三四五六七八九")).is_err());
+        assert!(s.save_bookmark(Some(id), "Claude", "https://c.com", Some(1), Some("一二三四")).is_err());
         assert_eq!(s.bookmark(id).unwrap().name, "Claude (gmail)", "超長時整筆不寫入");
-        s.save_bookmark(Some(id), "Claude", "https://c.com", Some(1), Some("  一二三四五六七八 ")).unwrap();
-        assert_eq!(alias_of(&s, id), "一二三四五六七八");
+        s.save_bookmark(Some(id), "Claude", "https://c.com", Some(1), Some("  一二三 ")).unwrap();
+        assert_eq!(alias_of(&s, id), "一二三");
     }
 
     #[test]

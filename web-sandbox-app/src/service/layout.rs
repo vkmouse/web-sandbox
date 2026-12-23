@@ -1,7 +1,7 @@
 //! 窗格版面：只有 1／2／4 三種，固定均分。座標都是視窗內的邏輯像素。
 use serde::Serialize;
 
-pub const BAR_W: f64 = 48.0;
+pub const BAR_W: f64 = 64.0;
 /// 側邊欄展開（顯示名稱）時的寬度。
 pub const BAR_W_OPEN: f64 = 220.0;
 pub const URL_H: f64 = 24.0;
