@@ -32,8 +32,10 @@ defineEmits<{ open: []; close: []; drag: [e: PointerEvent] }>()
         @pointerdown="$emit('drag', $event)"
         @contextmenu.prevent
       >
-        <svg viewBox="0 0 8 14" width="8" height="14" fill="currentColor" aria-hidden="true">
-          <path d="M0 1h3v3H0zM5 1h3v3H5zM0 5.5h3v3H0zM5 5.5h3v3H5zM0 10h3v3H0zM5 10h3v3H5z" />
+        <svg viewBox="0 0 6 12" width="6" height="12" fill="currentColor" aria-hidden="true">
+          <circle cx="1.5" cy="1.5" r="1.1" /><circle cx="4.5" cy="1.5" r="1.1" />
+          <circle cx="1.5" cy="6" r="1.1" /><circle cx="4.5" cy="6" r="1.1" />
+          <circle cx="1.5" cy="10.5" r="1.1" /><circle cx="4.5" cy="10.5" r="1.1" />
         </svg>
       </button>
     </span>
@@ -90,8 +92,8 @@ button:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text);
-  background: inherit;
+  color: var(--muted);
+  background: var(--bar);
   opacity: 0;
   cursor: grab;
   touch-action: none;
@@ -99,9 +101,15 @@ button:focus-visible {
 }
 .row:hover .grip,
 .row:focus-within .grip,
-.row.act .grip,
 .row.dragged .grip {
   opacity: 1;
+}
+.row:hover .grip {
+  background: var(--hover);
+}
+.row.act:hover .grip,
+.row.act:focus-within .grip {
+  background: var(--selected);
 }
 .grip:disabled {
   opacity: 0;
@@ -131,14 +139,13 @@ button:focus-visible {
   line-height: 18px;
 }
 .idx {
-  min-width: 12px;
-  height: 12px;
-  padding: 0 2px;
-  border: 1px solid currentColor;
-  border-radius: 2px;
-  font-size: 9px;
-  line-height: 10px;
-  text-align: center;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.row.act .idx {
+  color: var(--text-strong);
 }
 .live {
   width: 6px;
