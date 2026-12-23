@@ -487,22 +487,21 @@ impl Host {
 
     pub fn on_resize(&mut self) {
         let maximized = self.c.window.is_maximized();
-        let maximize_changed = maximized != self.ws.is_maximized();
         self.ws.set_maximized(maximized);
         // 最大化、全螢幕時不需要縮放邊距。
         self.c.set_edge(!maximized && self.c.window.fullscreen().is_none());
+        // 全螢幕旗標一律以視窗實際狀態為準（視窗管理員可能自行進出全螢幕）。
+        self.ws.set_fullscreen(self.c.window.fullscreen().is_some());
         let s = self.c.logical_size();
-        // 視窗管理員可能自行退出全螢幕，版面要跟著復原。
-        let left_fullscreen = self.ws.is_fullscreen() && self.c.window.fullscreen().is_none();
-        if left_fullscreen {
-            self.ws.set_fullscreen(false);
-        }
-        if s != self.ws.size() || left_fullscreen || maximize_changed {
+        // 不以「尺寸有沒有變」決定要不要重排：Windows 最大化／全螢幕時，
+        // Resized 可能在 inner_size 還沒更新、或 DPI 剛變時先到，之後不再有事件，
+        // shell 就停在舊高度，底部露出黑帶。每次 resize 都用當下尺寸重排。
+        if s != self.ws.size() {
             dlog!("[host] on_resize {:?} -> {:?}", self.ws.size(), s);
-            self.ws.set_size(s);
-            self.relayout_views();
-            self.push_state();
         }
+        self.ws.set_size(s);
+        self.relayout_views();
+        self.push_state();
     }
 
     /// F11：切換視窗全螢幕。是否全螢幕直接問視窗，不自己記旗標（視窗管理員可能自行退出全螢幕）。
@@ -521,6 +520,8 @@ impl Host {
             dlog!("[host] 進入全螢幕（一般大小 {:?}）", self.normal_size);
             self.c.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
             self.ws.set_fullscreen(true);
+            // 先用視窗當下尺寸重排，不要等 Resized 事件才補（見 on_resize 說明）。
+            self.ws.set_size(self.c.logical_size());
             self.relayout_views();
             self.push_state();
         } else {

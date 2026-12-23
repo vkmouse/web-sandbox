@@ -157,14 +157,6 @@ impl Workspace {
         Effects { relayout: true, ..Default::default() }
     }
 
-    pub fn is_fullscreen(&self) -> bool {
-        self.fullscreen
-    }
-
-    pub fn is_maximized(&self) -> bool {
-        self.maximized
-    }
-
     pub fn set_maximized(&mut self, on: bool) {
         self.maximized = on;
     }
@@ -998,6 +990,11 @@ mod tests {
         assert_eq!(w.focused_bookmark(), Some(DOCS));
         assert!(w.is_loaded(MAIL) && w.is_loaded(DOCS));
         assert_eq!(placed(&w), [MAIL, DOCS]);
+        // 4 格下列往下回到 1 格：選取的 DOCS 成為唯一窗格，MAIL 退到背景但頁面保留。
+        assert_eq!(w.move_pane(Direction::Down), moved);
+        assert_eq!((w.count(), w.focus(), w.focused_bookmark()), (1, 0, Some(DOCS)));
+        assert_eq!(placed(&w), [DOCS]);
+        assert!(w.is_loaded(MAIL) && w.pane_of(MAIL).is_none());
     }
 
     #[test]

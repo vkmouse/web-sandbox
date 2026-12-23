@@ -40,8 +40,9 @@ pub enum Direction {
 /// 格子順序：2 格是左、右；4 格是左上、右上、左下、右下。空格跟有內容的格子規則相同。
 /// - 1 格：左右分成 2 格，內容跟著到那一側；上下不動。
 /// - 2 格：左右與另一格交換；上下分成 4 格，兩格留在同一列。
-/// - 4 格：與相鄰格交換。
-/// 往邊界推不動，沒有任何移動會縮減格數。
+/// - 4 格：左右與相鄰格交換；上列往上、下列往下回到 1 格，選取格內容成為唯一窗格，
+///   其他格的 bookmark 退到背景（頁面保留、只是隱藏，同縮小版面）；上列往下、下列往上與相鄰格交換。
+/// 左右往邊界推不動。
 pub fn move_selected<T: Copy>(count: usize, focus: usize, panes: [Option<T>; 4], dir: Direction) -> Option<(usize, usize, [Option<T>; 4])> {
     use Direction::{Down, Left, Right, Up};
     let mut next = [None; 4];
@@ -56,6 +57,14 @@ pub fn move_selected<T: Copy>(count: usize, focus: usize, panes: [Option<T>; 4],
             next[row] = panes[0];
             next[row + 1] = panes[1];
             Some((4, row + focus, next))
+        }
+        (4, Up) if focus < 2 => {
+            next[0] = panes[focus];
+            Some((1, 0, next))
+        }
+        (4, Down) if focus >= 2 => {
+            next[0] = panes[focus];
+            Some((1, 0, next))
         }
         (2, Left | Right) | (4, _) => {
             // 格號的 bit 0 是欄、bit 1 是列。
@@ -117,10 +126,10 @@ mod tests {
             ("A", 0, ["A.:0", ".A:1", "-", "-"]),
             ("AB", 0, ["-", "BA:1", "AB..:0", "..AB:2"]),
             ("BA", 1, ["AB:0", "-", "BA..:1", "..BA:3"]),
-            ("ABCD", 0, ["-", "BACD:1", "-", "CBAD:2"]),
-            ("BACD", 1, ["ABCD:0", "-", "-", "BDCA:3"]),
-            ("BCAD", 2, ["-", "BCDA:3", "ACBD:0", "-"]),
-            ("BCDA", 3, ["BCAD:2", "-", "BADC:1", "-"]),
+            ("ABCD", 0, ["-", "BACD:1", "A:0", "CBAD:2"]),
+            ("BACD", 1, ["ABCD:0", "-", "A:0", "BDCA:3"]),
+            ("BCAD", 2, ["-", "BCDA:3", "ACBD:0", "A:0"]),
+            ("BCDA", 3, ["BCAD:2", "-", "BADC:1", "A:0"]),
         ];
         let parse = |s: &str| {
             let mut panes = [None; 4];

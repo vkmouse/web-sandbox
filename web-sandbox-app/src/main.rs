@@ -151,6 +151,8 @@ fn main() {
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => host.on_resize(),
+            // DPI 變了（換螢幕、進出全螢幕）邏輯尺寸跟著變，要重排，否則底部露黑帶。
+            Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => host.on_resize(),
             // F11：切換全螢幕。按住不放的重複按鍵不算（防彈跳在 toggle_fullscreen 裡）。
             Event::WindowEvent { event: WindowEvent::KeyboardInput { event: key, .. }, .. }
                 if key.physical_key == KeyCode::F11 && key.state == ElementState::Pressed && !key.repeat =>
