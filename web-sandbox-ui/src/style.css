@@ -9,8 +9,14 @@
   --running: #3fb950;
   --text: #cccccc;
   --muted: #858585;
-  --chip: #4d4d4d;
-  --chip-off: #3a3a3a;
+  --text-strong: #ffffff;
+  --text-off: #767676;
+  --selected: #37373d;
+  /* 側邊欄尺寸 */
+  --row-open: 36px;
+  --row-collapsed: 48px;
+  --grip-w: 20px;
+  --mark-w: 32px;
   --sel: #04395e;
   --hover: #2a2d2e;
   --input: #3c3c3c;

@@ -200,7 +200,7 @@ mod tests {
     fn ws() -> Workspace {
         let mut store = Store::in_memory(Data { next_id: 10, ..Data::default() });
         store.data.profiles = vec![Profile::new(1, "Work")];
-        store.save_bookmark(None, "Mail", "https://mail.example.com", Some(1)).unwrap();
+        store.save_bookmark(None, "Mail", "https://mail.example.com", Some(1), None).unwrap();
         Workspace::new(store, (1100.0, 700.0))
     }
 

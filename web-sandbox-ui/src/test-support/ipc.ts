@@ -39,10 +39,10 @@ export function makeSnapshot(over: { overlay?: Overlay | null } & Partial<Omit<S
       { id: 4, name: 'Shop' },
     ],
     bookmarks: [
-      { id: 11, name: 'Mail', url: 'https://mail.example.com', profile_id: 1 },
-      { id: 12, name: 'Docs', url: 'https://docs.example.com', profile_id: 1 },
-      { id: 13, name: 'Video', url: 'https://video.example.com', profile_id: 2 },
-      { id: 14, name: 'Cart', url: 'https://cart.example.com', profile_id: 4 },
+      { id: 11, name: 'Mail', url: 'https://mail.example.com', profile_id: 1, alias: '' },
+      { id: 12, name: 'Docs', url: 'https://docs.example.com', profile_id: 1, alias: '' },
+      { id: 13, name: 'Video', url: 'https://video.example.com', profile_id: 2, alias: '' },
+      { id: 14, name: 'Cart', url: 'https://cart.example.com', profile_id: 4, alias: '' },
     ],
     layout: {
       count: 2,

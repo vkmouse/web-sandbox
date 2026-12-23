@@ -8,6 +8,7 @@ export interface Bookmark {
   name: string
   url: string
   profile_id: number
+  alias: string
 }
 
 export interface PaneInfo {

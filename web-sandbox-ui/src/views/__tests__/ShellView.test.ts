@@ -18,7 +18,7 @@ async function show(snapshot: Snapshot = makeSnapshot()): Promise<VueWrapper> {
   return w
 }
 
-const bms = (w: VueWrapper) => w.findAll('.bm:not(.settings)')
+const bms = (w: VueWrapper) => w.findAll('.bm')
 
 describe('ShellView 載入', () => {
   it('掛載時送出 ready', () => {
@@ -35,46 +35,52 @@ describe('ShellView 載入', () => {
 })
 
 describe('左側 bar', () => {
-  it('展開時圖示是名稱開頭字母（大寫），最後多一個設定按鈕（⚙，不再是 +）', async () => {
+  const withAliases = (expanded: boolean) => {
     const s = makeSnapshot()
-    s.layout.bar_expanded = true
-    const w = await show(s)
-    expect(w.findAll('.bar .bm:not(.settings) .chip').map((c) => c.text())).toEqual(['M', 'D', 'V', 'C'])
-    expect(w.findAll('.name').map((c) => c.text())).toEqual(['Mail', 'Docs', 'Video', 'Cart'])
-    expect(w.find('.chip.short').exists()).toBe(false)
-    const gear = w.find('.bm.settings')
+    s.layout.bar_expanded = expanded
+    s.bookmarks[0]!.alias = 'gm'
+    s.bookmarks[1]!.alias = '一二三四五六七八'
+    return s
+  }
+  const aliases = (w: VueWrapper) => w.findAll('.bm .alias').map((c) => c.text())
+
+  it('摺疊時顯示別名，沒有別名顯示完整名稱，不截取開頭', async () => {
+    const w = await show(withAliases(false))
+    expect(aliases(w)).toEqual(['gm', '一二三四五六七八', 'Video', 'Cart'])
+    expect(bms(w)[0]!.text()).not.toContain('Mail')
+    expect(bms(w)[0]!.attributes('title')).toContain('Mail · Work')
+  })
+
+  it('展開時只顯示別名，名稱與 profile 只在提示文字', async () => {
+    const w = await show(withAliases(true))
+    expect(aliases(w)).toEqual(['gm', '一二三四五六七八', 'Video', 'Cart'])
+    expect(bms(w)[0]!.text()).not.toContain('Work')
+    expect(bms(w)[0]!.text()).not.toContain('Mail')
+    expect(bms(w)[0]!.attributes('title')).toContain('Mail · Work')
+    expect(bms(w)[2]!.find('.alias').text()).toBe('Video')
+  })
+
+  it('最後多一個設定按鈕（⚙，不再是 +）', async () => {
+    const w = await show()
+    const gear = w.find('.settings')
     expect(gear.attributes('title')).toBe('設定')
     expect(gear.find('svg').exists()).toBe(true)
     expect(gear.text()).toBe('')
     expect(w.find('.bm.add').exists()).toBe(false)
   })
 
+  it.each([false, true])('沒有別名的長名稱不做推導（展開：%s）', async (expanded) => {
+    const s = makeSnapshot()
+    s.layout.bar_expanded = expanded
+    s.bookmarks = ['Claude (gmail)', 'github 郵件 🙂 長名稱'].map((name, i) => ({ id: 11 + i, name, url: '', profile_id: 1, alias: '' }))
+    const w = await show(s)
+    expect(aliases(w)).toEqual(['Claude (gmail)', 'github 郵件 🙂 長名稱'])
+  })
+
   it('設定按鈕固定在 bar 的最底下', async () => {
     const w = await show()
-    const all = w.findAll('.bar .bm')
+    const all = w.findAll('.bar button')
     expect(all[all.length - 1]!.classes()).toContain('settings')
-  })
-
-  it('摺疊時圖示是短標籤，多種服務時上面加服務小字，提示文字仍是完整名稱', async () => {
-    const s = makeSnapshot()
-    s.bookmarks = ['Claude (gmail)', 'Chatgpt (gmail)', 'Claude (pic)', 'GitHub'].map((name, i) => ({ id: 11 + i, name, url: '', profile_id: 1 }))
-    const w = await show(s)
-    expect(w.findAll('.chip.short .code').map((c) => c.text())).toEqual(['gm', 'gm', 'pic', 'Gi'])
-    expect(bms(w).map((b) => b.find('.tag').exists() && b.find('.tag').text())).toEqual(['Cl', 'Ch', 'Cl', false])
-    expect(bms(w)[0]!.attributes('title')).toContain('Claude (gmail) · Work')
-    expect(w.find('.label').exists()).toBe(false)
-  })
-
-  it('展開時小寫、中文與 emoji 的開頭字母都能顯示', async () => {
-    const s = makeSnapshot()
-    s.layout.bar_expanded = true
-    s.bookmarks = [
-      { id: 1, name: 'github', url: 'https://g.com', profile_id: 1 },
-      { id: 2, name: '郵件', url: 'https://m.com', profile_id: 1 },
-    ]
-    s.layout.panes.forEach((p) => (p.bookmark_id = null))
-    const w = await show(s)
-    expect(w.findAll('.bm:not(.settings) .chip').map((c) => c.text())).toEqual(['G', '郵'])
   })
 
   it('運行中的 bookmark 圖示是亮的（run），沒開過的是暗的', async () => {
@@ -92,6 +98,16 @@ describe('左側 bar', () => {
   it('在窗格裡的 bookmark 標出它在第幾格，其他沒有編號', async () => {
     const w = await show()
     expect(bms(w).map((b) => b.find('.idx').exists() && b.find('.idx').text())).toEqual(['1', false, '2', false])
+  })
+
+  it('只有一格時不標編號，背景運行仍標綠點', async () => {
+    const s = makeSnapshot()
+    s.layout.count = 1
+    s.layout.panes = [s.layout.panes[0]!]
+    const w = await show(s)
+    expect(w.find('.idx').exists()).toBe(false)
+    expect(bms(w)[0]!.find('.live').exists()).toBe(false)
+    expect(bms(w)[1]!.find('.live').exists()).toBe(true)
   })
 
   it('背景運行的標綠點；在窗格裡的只標編號、沒開過的什麼都不標', async () => {
@@ -144,7 +160,7 @@ describe('左側 bar', () => {
 
   it('設定按鈕送出 open_manage，開在 Bookmarks 分類', async () => {
     const w = await show()
-    await w.find('.bm.settings').trigger('click')
+    await w.find('.settings').trigger('click')
     expect(sentCmd(pm, 'open_manage')).toEqual([{ cmd: 'open_manage', tab: 'bookmarks' }])
   })
 
@@ -153,7 +169,8 @@ describe('左側 bar', () => {
     s.bookmarks = []
     s.layout.panes.forEach((p) => (p.bookmark_id = null))
     const w = await show(s)
-    expect(w.findAll('.bm')).toHaveLength(1)
+    expect(w.findAll('.bm')).toHaveLength(0)
+    expect(w.find('.settings').exists()).toBe(true)
   })
 })
 
@@ -300,5 +317,140 @@ describe('右鍵關閉', () => {
     await bms(w)[3]!.trigger('contextmenu') // Cart：未開啟
     expect(sentCmd(pm, 'close_bookmark')).toEqual([{ cmd: 'close_bookmark', id: 12 }])
     expect(sentCmd(pm, 'open_bookmark')).toEqual([])
+  })
+})
+
+describe('網址列輸入', () => {
+  const start = async (index = 0, snapshot = makeSnapshot()) => {
+    const w = await show(snapshot)
+    await w.findAll('.url')[index]!.trigger('mousedown', { button: 0 })
+    await nextTick()
+    return w
+  }
+  const input = (w: VueWrapper) => w.find<HTMLInputElement>('input.address')
+  const enter = async (w: VueWrapper, text: string) => {
+    await input(w).setValue(text)
+    await input(w).trigger('keydown', { key: 'Enter' })
+  }
+
+  it('點網址列：顯示完整網址並全選，只送 focus_address（不送 focus_pane）', async () => {
+    const w = await start()
+    const el = input(w).element
+    expect(el.value).toBe('https://mail.example.com/inbox')
+    expect([el.selectionStart, el.selectionEnd]).toEqual([0, el.value.length])
+    expect(sentCmd(pm, 'focus_address')).toEqual([{ cmd: 'focus_address', index: 0 }])
+    expect(sentCmd(pm, 'focus_pane')).toEqual([])
+  })
+
+  it.each([
+    ['example.com/a', 'https://example.com/a'],
+    ['localhost:8080', 'http://localhost:8080/'],
+    ['127.0.0.1/x', 'http://127.0.0.1/x'],
+    [' HTTP://a.com ', 'http://a.com/'],
+    ['example.com/?next=https://a.b', 'https://example.com/?next=https://a.b'],
+  ])('Enter 前往並補 scheme：%s', async (typed, url) => {
+    const w = await start()
+    await enter(w, typed)
+    expect(sentCmd(pm, 'navigate_pane')).toEqual([{ cmd: 'navigate_pane', index: 0, url }])
+    expect(input(w).exists()).toBe(false)
+  })
+
+  it.each(['', 'javascript:alert(1)', 'file:///etc/passwd', 'ftp://a.com', 'a b', 'http://'])('無效輸入顯示錯誤、不導航：%s', async (typed) => {
+    const w = await start()
+    await enter(w, typed)
+    expect(w.find('[role="alert"]').exists()).toBe(true)
+    expect(input(w).exists()).toBe(true)
+    expect(sentCmd(pm, 'navigate_pane')).toEqual([])
+  })
+
+  it('Esc 取消還原，焦點交回頁面', async () => {
+    const w = await start()
+    await input(w).setValue('abc.com')
+    await input(w).trigger('keydown', { key: 'Escape' })
+    expect(input(w).exists()).toBe(false)
+    expect(w.find('.url').text()).toBe('https://mail.example.com/inbox')
+    expect(sentCmd(pm, 'focus_pane')).toEqual([{ cmd: 'focus_pane', index: 0 }])
+    expect(sentCmd(pm, 'navigate_pane')).toEqual([])
+  })
+
+  it('失焦還原，不導航也不搶焦點', async () => {
+    const w = await start()
+    await input(w).setValue('abc.com')
+    await input(w).trigger('blur')
+    expect(w.find('.url').text()).toBe('https://mail.example.com/inbox')
+    expect(sentCmd(pm, 'navigate_pane')).toEqual([])
+    expect(sentCmd(pm, 'focus_pane')).toEqual([])
+  })
+
+  it('組字中的 Enter／Esc 不處理', async () => {
+    const w = await start()
+    await input(w).setValue('abc.com')
+    await input(w).trigger('keydown', { key: 'Enter', isComposing: true })
+    await input(w).trigger('keydown', { key: 'Enter', keyCode: 229 })
+    await input(w).trigger('keydown', { key: 'Escape', isComposing: true })
+    expect(input(w).element.value).toBe('abc.com')
+    expect(sentCmd(pm, 'navigate_pane')).toEqual([])
+  })
+
+  it('編輯中頁面網址變化不覆蓋輸入', async () => {
+    const w = await start()
+    await input(w).setValue('typing')
+    const s = makeSnapshot()
+    s.layout.panes[0]!.url = 'https://mail.example.com/other'
+    push(s)
+    await nextTick()
+    expect(input(w).element.value).toBe('typing')
+  })
+
+  it('點另一格的網址列：舊狀態推來不取消，輸入送到那一格', async () => {
+    const w = await start(1)
+    push(makeSnapshot())
+    await nextTick()
+    expect(input(w).exists()).toBe(true)
+    await enter(w, 'a.com')
+    expect(sentCmd(pm, 'navigate_pane')[0]).toMatchObject({ index: 1 })
+  })
+
+  it('直接換到另一格編輯：舊輸入框晚到的 blur 不取消新的', async () => {
+    const w = await start(0)
+    const old = input(w).element
+    w.findAll('.url')[1]!.element.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
+    old.dispatchEvent(new FocusEvent('blur'))
+    await nextTick()
+    await enter(w, 'a.com')
+    expect(sentCmd(pm, 'navigate_pane')[0]).toMatchObject({ index: 1 })
+  })
+
+  it.each([
+    ['切換選取窗格（Ctrl+Tab）', (s: Snapshot) => { s.layout.focus = 1 }],
+    ['頁面被關閉（Ctrl+W）', (s: Snapshot) => { s.layout.panes[0]!.bookmark_id = null }],
+    ['全螢幕', (s: Snapshot) => { s.layout.fullscreen = true }],
+  ])('%s 時取消編輯', async (_, change) => {
+    const w = await start()
+    const s = makeSnapshot()
+    change(s)
+    push(s)
+    await nextTick()
+    expect(input(w).exists()).toBe(false)
+  })
+
+  const emptySecondPane = () => {
+    const s = makeSnapshot()
+    s.layout.panes[1]!.bookmark_id = null
+    s.layout.panes[1]!.url = ''
+    return s
+  }
+
+  it('空窗格：網址對到唯一 bookmark 就開', async () => {
+    const w = await start(1, emptySecondPane())
+    await enter(w, 'docs.example.com')
+    expect(sentCmd(pm, 'navigate_pane')).toEqual([{ cmd: 'navigate_pane', index: 1, url: 'https://docs.example.com/' }])
+  })
+
+  it('空窗格：沒有對應的 bookmark 顯示錯誤', async () => {
+    const w = await start(1, emptySecondPane())
+    await enter(w, 'unknown.example.com')
+    expect(w.find('[role="alert"]').text()).toContain('bookmark')
+    expect(sentCmd(pm, 'navigate_pane')).toEqual([])
   })
 })

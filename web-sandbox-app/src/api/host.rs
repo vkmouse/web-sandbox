@@ -31,13 +31,13 @@ use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 /// F11 防彈跳時間。
 const F11_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Windows：焦點在 WebView2 裡時按鍵不會到 tao 視窗，要向每個 WebView 監聽快捷鍵（F11、Ctrl+Tab）。
+/// Windows：焦點在 WebView2 裡時按鍵不會到 tao 視窗，要向每個 WebView 監聽快捷鍵（F11、Ctrl+Tab、Ctrl+W）。
 /// 在這裡標記為已處理的按鍵，網頁內容收不到。
 #[cfg(windows)]
 fn watch_keys(webview: &WebView, proxy: &EventLoopProxy<UserEvent>) {
     use webview2_com::AcceleratorKeyPressedEventHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB, VK_W};
     use wry::WebViewExtWindows;
     const VK_F11: u32 = 0x7A;
     let p = proxy.clone();
@@ -62,6 +62,13 @@ fn watch_keys(webview: &WebView, proxy: &EventLoopProxy<UserEvent>) {
                 args.SetHandled(true)?;
                 if !status.WasKeyDown.as_bool() {
                     let _ = p.send_event(UserEvent::CyclePane { back: held(VK_SHIFT.0) });
+                }
+            }
+            // Ctrl+Shift+W 不是這個快捷鍵，留給網頁。
+            if key == u32::from(VK_W.0) && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && held(VK_CONTROL.0) && !held(VK_MENU.0) && !held(VK_SHIFT.0) {
+                args.SetHandled(true)?;
+                if !status.WasKeyDown.as_bool() {
+                    let _ = p.send_event(UserEvent::CloseCurrent);
                 }
             }
         }
@@ -291,33 +298,45 @@ fn make_page(c: &Container, proxy: &EventLoopProxy<UserEvent>, ctx: &mut WebCont
     Page { webview }
 }
 
-/// Linux：按鍵先到 GTK 主視窗，再轉給有焦點的 WebView。在視窗這層攔 Ctrl+Tab 並停止傳遞，
+/// Linux：按鍵先到 GTK 主視窗，再轉給有焦點的 WebView。在視窗這層攔 Ctrl+Tab、Ctrl+W 並停止傳遞，
 /// 一處就涵蓋 shell、overlay 與所有頁面，網頁內容收不到（GTK 內建的 Ctrl+Tab 移焦點也一併擋掉）。
 #[cfg(target_os = "linux")]
-fn watch_cycle_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
+fn watch_shortcut_keys(window: &Window, proxy: &EventLoopProxy<UserEvent>) {
     use gtk::gdk::{keys::constants as key, ModifierType};
     use std::{cell::Cell, rc::Rc};
     use tao::platform::unix::WindowExtUnix;
 
     let is_tab = |e: &gtk::gdk::EventKey| e.keyval() == key::Tab || e.keyval() == key::ISO_Left_Tab;
+    // Caps Lock 開著時 keyval 是大寫 W。
+    let is_w = |e: &gtk::gdk::EventKey| e.keyval() == key::w || e.keyval() == key::W;
     // 按住不放的重複按鍵不算。
-    let down = Rc::new(Cell::new(false));
+    let down = Rc::new((Cell::new(false), Cell::new(false)));
     let p = proxy.clone();
     let pressed = down.clone();
     window.gtk_window().connect_key_press_event(move |_, e| {
         let state = e.state();
-        if !is_tab(e) || !state.contains(ModifierType::CONTROL_MASK) || state.contains(ModifierType::MOD1_MASK) {
+        if !state.contains(ModifierType::CONTROL_MASK) || state.contains(ModifierType::MOD1_MASK) {
             return gtk::glib::Propagation::Proceed;
         }
-        if !pressed.replace(true) {
-            let back = state.contains(ModifierType::SHIFT_MASK);
-            let _ = p.send_event(UserEvent::CyclePane { back });
+        let shift = state.contains(ModifierType::SHIFT_MASK);
+        let (held, event) = if is_tab(e) {
+            (&pressed.0, UserEvent::CyclePane { back: shift })
+        } else if is_w(e) && !shift {
+            (&pressed.1, UserEvent::CloseCurrent)
+        } else {
+            return gtk::glib::Propagation::Proceed;
+        };
+        if !held.replace(true) {
+            let _ = p.send_event(event);
         }
         gtk::glib::Propagation::Stop
     });
     window.gtk_window().connect_key_release_event(move |_, e| {
         if is_tab(e) {
-            down.set(false);
+            down.0.set(false);
+        }
+        if is_w(e) {
+            down.1.set(false);
         }
         gtk::glib::Propagation::Proceed
     });
@@ -397,7 +416,7 @@ impl Host {
         }
 
         #[cfg(target_os = "linux")]
-        watch_cycle_keys(&c.window, &proxy);
+        watch_shortcut_keys(&c.window, &proxy);
 
         let host = Host { c, proxy, webviews_dir, ws, shell, overlay, pages: HashMap::new(), job: None, contexts: HashMap::new(), waits: Waits::default(), mcp, normal_size: size, last_f11: None };
         host.relayout_views();
@@ -557,6 +576,9 @@ impl Host {
         if fx.focus_page {
             self.focus_selected_page();
         }
+        if fx.focus_shell {
+            let _ = self.shell.focus();
+        }
         self.push_state();
     }
 
@@ -621,6 +643,14 @@ impl Host {
                     }
                 }
             }
+            UserEvent::CloseCurrent => {
+                if let Some(id) = self.ws.bookmark_to_close() {
+                    // 走跟右鍵關閉同一個指令。
+                    self.on_user_event(UserEvent::Ipc(Source::Shell, Cmd::CloseBookmark { id }));
+                    // 有焦點的頁面可能剛被關掉；交給 shell。
+                    let _ = self.shell.focus();
+                }
+            }
             UserEvent::PageFocus(id) => {
                 if self.ws.focus_bookmark(id) {
                     dlog!("[host] 頁面取得焦點 -> bookmark {id}");
@@ -670,7 +700,10 @@ impl Host {
             Cmd::FocusPane { index } => ws.focus_pane(index),
             Cmd::OpenBookmark { id } => ws.open_bookmark(id),
             Cmd::CloseBookmark { id } => ws.close_bookmark(id),
+            Cmd::ReorderBookmarks { ids } => ws.reorder_bookmarks(&ids),
             Cmd::ToggleSidebar => ws.toggle_sidebar(),
+            Cmd::FocusAddress { index } => ws.focus_address(index),
+            Cmd::NavigatePane { index, url } => ws.navigate_pane(index, &url),
             Cmd::OpenManage { tab } => ws.open_manage(tab),
             Cmd::OpenAddBookmark => ws.open_add_bookmark(),
             Cmd::OpenAddProfile => ws.open_add_profile(),
@@ -678,7 +711,7 @@ impl Host {
             Cmd::OpenEditProfile { id } => ws.open_edit_profile(id),
             Cmd::AskDeleteBookmark { id } => ws.ask_delete_bookmark(id),
             Cmd::AskDeleteProfile { id } => ws.ask_delete_profile(id),
-            Cmd::SaveBookmark { id, name, url, profile_id } => ws.save_bookmark(id, name, url, profile_id),
+            Cmd::SaveBookmark { id, name, url, profile_id, alias } => ws.save_bookmark(id, name, url, profile_id, alias),
             Cmd::AddProfile { name } => ws.add_profile(&name),
             Cmd::RenameProfile { id, name } => ws.rename_profile(id, &name),
             Cmd::Confirm => ws.confirm(),

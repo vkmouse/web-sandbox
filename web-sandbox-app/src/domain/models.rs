@@ -30,6 +30,9 @@ pub struct Bookmark {
     pub name: String,
     pub url: String,
     pub profile_id: u32,
+    /// 使用者填的別名，空字串代表沒填。
+    #[serde(default)]
+    pub alias: String,
 }
 
 /// 記憶體裡的一份資料（存放在 SQLite，見 `service/store.rs`）。`next_id` 是目前用過的最大 id，只增不減，刪除後的 id 不會被重複使用。
@@ -56,7 +59,7 @@ mod tests {
         let d = Data {
             next_id: 7,
             profiles: vec![Profile::new(1, "工作 🙂")],
-            bookmarks: vec![Bookmark { id: 2, name: "Mail".into(), url: "https://a.example/".into(), profile_id: 1 }],
+            bookmarks: vec![Bookmark { id: 2, name: "Mail".into(), url: "https://a.example/".into(), profile_id: 1, alias: "m".into() }],
         };
         let back: Data = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
         assert_eq!(back, d);

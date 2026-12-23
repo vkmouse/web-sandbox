@@ -1,6 +1,6 @@
 //! Profile 匯出檔：與作業系統、瀏覽器引擎無關的 JSON。
 //! 不能直接複製 profile 資料夾：WebKitGTK 與 WebView2 格式不同，Windows 的 cookie 還綁定本機加密。
-use crate::service::store::{check_name, check_url};
+use crate::service::store::{check_alias, check_name, check_url};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -17,6 +17,9 @@ pub const MAX_ORIGINS: usize = 200;
 pub struct BookmarkEntry {
     pub name: String,
     pub url: String,
+    /// 舊版匯出檔沒有這欄。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub alias: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,6 +69,7 @@ impl ProfileFile {
         for b in &mut f.bookmarks {
             b.name = check_name(&b.name, "Bookmark")?;
             b.url = check_url(&b.url)?;
+            b.alias = check_alias(&b.alias)?;
         }
         if f.local_storage.keys().any(|o| origin_of(o).as_deref() != Some(o.as_str())) {
             return Err("檔案裡有不合法的網站來源".into());
@@ -130,7 +134,7 @@ mod tests {
     use super::*;
 
     fn sample() -> ProfileFile {
-        let mut f = ProfileFile::new("工作".into(), vec![BookmarkEntry { name: "Mail".into(), url: "https://a.example/x".into() }]);
+        let mut f = ProfileFile::new("工作".into(), vec![BookmarkEntry { name: "Mail".into(), url: "https://a.example/x".into(), alias: "m".into() }]);
         f.cookies.push(CookieEntry {
             name: "sid".into(), value: "1".into(), domain: ".a.example".into(), path: "/".into(),
             expires: None, secure: true, http_only: true, same_site: "lax".into(),
@@ -228,5 +232,17 @@ mod tests {
     fn origins_are_deduplicated() {
         let o = origins(["https://a.example/1", "https://a.example:443/2", "http://a.example/", "about:blank"]);
         assert_eq!(o.into_iter().collect::<Vec<_>>(), ["http://a.example", "https://a.example"]);
+    }
+
+    #[test]
+    fn alias_is_optional_in_files_and_length_checked() {
+        let old: BookmarkEntry = serde_json::from_str(r#"{"name":"a","url":"https://a.com"}"#).unwrap();
+        assert_eq!(old.alias, "");
+        let file = |alias: &str| {
+            let f = ProfileFile::new("p".into(), vec![BookmarkEntry { name: "a".into(), url: "https://a.com".into(), alias: alias.into() }]);
+            ProfileFile::parse(&serde_json::to_string(&f).unwrap())
+        };
+        assert_eq!(file("gm").unwrap().bookmarks[0].alias, "gm");
+        assert!(file("123456789").is_err());
     }
 }

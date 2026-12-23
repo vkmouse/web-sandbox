@@ -23,7 +23,13 @@ pub enum Cmd {
     FocusPane { index: usize },
     OpenBookmark { id: u32 },
     CloseBookmark { id: u32 },
+    /// 側邊欄拖曳排序：一次送完整的新順序。
+    ReorderBookmarks { ids: Vec<u32> },
     ToggleSidebar,
+    /// 點網址列開始輸入：選取該窗格，鍵盤焦點留在主介面（不交給頁面）。
+    FocusAddress { index: usize },
+    /// 網址列按 Enter：讓該窗格前往 `url`。
+    NavigatePane { index: usize, url: String },
     // —— 自繪標題列（只有主介面能送）——
     WindowDrag,
     WindowResize { edge: ResizeEdge },
@@ -39,7 +45,7 @@ pub enum Cmd {
     OpenEditProfile { id: u32 },
     AskDeleteBookmark { id: u32 },
     AskDeleteProfile { id: u32 },
-    SaveBookmark { id: Option<u32>, name: String, url: String, profile_id: Option<u32> },
+    SaveBookmark { id: Option<u32>, name: String, url: String, profile_id: Option<u32>, alias: Option<String> },
     AddProfile { name: String },
     RenameProfile { id: u32, name: String },
     Confirm,
@@ -64,7 +70,9 @@ impl Cmd {
         use Cmd::*;
         match self {
             Ready | OpenManage { .. } => true,
-            SetLayout { .. } | FocusPane { .. } | OpenBookmark { .. } | CloseBookmark { .. } | ToggleSidebar => src == Source::Shell,
+            SetLayout { .. } | FocusPane { .. } | OpenBookmark { .. } | CloseBookmark { .. } | ReorderBookmarks { .. }
+            | ToggleSidebar
+            | FocusAddress { .. } | NavigatePane { .. } => src == Source::Shell,
             WindowDrag | WindowResize { .. } | WindowMinimize | WindowToggleMaximize | WindowClose => src == Source::Shell,
             OpenAddBookmark
             | OpenAddProfile
@@ -119,6 +127,8 @@ pub enum UserEvent {
     ToggleFullscreen,
     /// Ctrl+Tab／Ctrl+Shift+Tab：循環切換選取窗格。
     CyclePane { back: bool },
+    /// Ctrl+W：關閉選取窗格的 bookmark。
+    CloseCurrent,
     /// 匯出／匯入用的隱藏頁面：（序號, 載入完成的網址）。
     ProbeLoaded(u32, String),
     /// （序號, 腳本回傳值的 JSON）
@@ -172,6 +182,9 @@ mod tests {
         (r#"{"cmd":"import_profile"}"#, Some(Source::Overlay)),
         (r#"{"cmd":"cancel_transfer"}"#, Some(Source::Overlay)),
         (r#"{"cmd":"close_bookmark","id":3}"#, Some(Source::Shell)),
+        (r#"{"cmd":"reorder_bookmarks","ids":[2,1]}"#, Some(Source::Shell)),
+        (r#"{"cmd":"focus_address","index":1}"#, Some(Source::Shell)),
+        (r#"{"cmd":"navigate_pane","index":0,"url":"a.com"}"#, Some(Source::Shell)),
         (r#"{"cmd":"ready"}"#, None),
     ];
 
@@ -244,7 +257,10 @@ mod tests {
             r#"{"cmd":"add_profile","name":"x"}"#,
             r#"{"cmd":"save_bookmark","id":1,"name":"x","url":"https://a.com","profile_id":1}"#,
             r#"{"cmd":"open_bookmark","id":1}"#,
+            r#"{"cmd":"focus_address","index":0}"#,
+            r#"{"cmd":"navigate_pane","index":0,"url":"a.com"}"#,
             r#"{"cmd":"close_bookmark","id":1}"#,
+            r#"{"cmd":"reorder_bookmarks","ids":[1]}"#,
             r#"{"cmd":"open_manage","tab":"profiles"}"#,
             r#"{"cmd":"export_profile","id":1}"#,
             r#"{"cmd":"import_profile"}"#,
@@ -258,10 +274,14 @@ mod tests {
         assert_eq!(parse_command(r#"{"cmd":"open_manage","tab":"profiles"}"#).unwrap(), Cmd::OpenManage { tab: Tab::Profiles });
         assert_eq!(
             parse_command(r#"{"cmd":"save_bookmark","id":null,"name":"a","url":"u","profile_id":null}"#).unwrap(),
-            Cmd::SaveBookmark { id: None, name: "a".into(), url: "u".into(), profile_id: None }
+            Cmd::SaveBookmark { id: None, name: "a".into(), url: "u".into(), profile_id: None, alias: None }
         );
         assert_eq!(parse_command(r#"{"cmd":"open_edit_profile","id":3}"#).unwrap(), Cmd::OpenEditProfile { id: 3 });
         assert_eq!(parse_command(r#"{"cmd":"open_add_profile"}"#).unwrap(), Cmd::OpenAddProfile);
+        assert_eq!(parse_command(r#"{"cmd":"reorder_bookmarks","ids":[3,1]}"#).unwrap(), Cmd::ReorderBookmarks { ids: vec![3, 1] });
+        for bad in [r#"{"cmd":"reorder_bookmarks"}"#, r#"{"cmd":"reorder_bookmarks","ids":["1"]}"#, r#"{"cmd":"reorder_bookmarks","ids":[-1]}"#] {
+            assert!(parse_command(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

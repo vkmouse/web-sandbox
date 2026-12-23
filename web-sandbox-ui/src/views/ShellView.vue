@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Bridge } from '../core/bridge'
-import { shortLabels } from '../core/shortLabel'
 import { useSnapshot } from '../composables/useSnapshot'
+import { useReorder } from '../composables/useReorder'
+import { toUrl } from '../core/address'
+import BookmarkRow from './BookmarkRow.vue'
+import type { PaneInfo } from '../types'
 
 const { snap } = useSnapshot()
 
@@ -17,9 +20,11 @@ const paneIndexOf = computed(() => {
 })
 const focusedId = computed(() => snap.value?.layout.panes[snap.value.layout.focus]?.bookmark_id ?? null)
 const running = computed(() => new Set(snap.value?.loaded))
-/** 折疊時圖示裡的短標籤。 */
-const shorts = computed(() => shortLabels(snap.value?.bookmarks ?? [], snap.value?.profiles ?? []))
-
+/** 只有一格時編號恆為 1，和選取標示重複，所以不標。 */
+const paneNumber = (id: number) => {
+  const index = paneIndexOf.value.get(id)
+  return index === undefined || snap.value?.layout.count === 1 ? null : index + 1
+}
 /** 版面切換鈕的循環順序：1 → 2 → 4 → 1。 */
 const nextCount = computed(() => ({ 1: 2, 2: 4 })[snap.value?.layout.count ?? 0] ?? 1)
 
@@ -42,9 +47,87 @@ function dragTitle(down: MouseEvent) {
   window.addEventListener('mouseup', stop)
 }
 
-/** 右鍵：關閉運行中的頁面。 */
+/** 正在輸入的網址列。`text` 只由使用者改，頁面網址變化不會蓋掉它。 */
+const editing = ref<{ index: number; bookmarkId: number | null; text: string; error: string } | null>(null)
+const addressInput = ref<HTMLInputElement[]>([])
+
+/** 網址列按下滑鼠。不讓事件傳到窗格：`focus_pane` 會把焦點交給頁面，輸入框會立刻失焦。 */
+async function barDown(p: PaneInfo, e: MouseEvent) {
+  // 點在輸入框上：交給瀏覽器移游標、選字。
+  if (e.target instanceof HTMLInputElement) return
+  e.preventDefault()
+  if (e.button !== 0) return
+  if (editing.value?.index !== p.index) {
+    editing.value = { index: p.index, bookmarkId: p.bookmark_id, text: p.url, error: '' }
+    Bridge.send('focus_address', { index: p.index })
+    await nextTick()
+    addressInput.value[0]?.select()
+  }
+  addressInput.value[0]?.focus()
+}
+
+function cancelEdit() {
+  editing.value = null
+}
+
+/** 換到另一格編輯時，舊輸入框被移除也會觸發 blur，不能因此取消新的那一格。 */
+function addressBlur(index: number) {
+  if (editing.value?.index === index) cancelEdit()
+}
+
+function addressKey(e: KeyboardEvent) {
+  const edit = editing.value
+  // 組字中的 Enter／Esc 是給輸入法的（keyCode 229 涵蓋先送 compositionend 的瀏覽器）。
+  if (!edit || e.isComposing || e.keyCode === 229) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    cancelEdit()
+    // 把焦點還給頁面。
+    Bridge.send('focus_pane', { index: edit.index })
+    return
+  }
+  if (e.key !== 'Enter') return
+  e.preventDefault()
+  const target = toUrl(edit.text)
+  if ('error' in target) {
+    edit.error = target.error
+    return
+  }
+  if (edit.bookmarkId === null) {
+    const same = snap.value?.bookmarks.filter((b) => {
+      const saved = toUrl(b.url)
+      return 'url' in saved && saved.url === target.url
+    })
+    if (same?.length !== 1) {
+      edit.error = same?.length ? '多個 bookmark 是這個網址，請從左側點選' : '空窗格只能開已存成 bookmark 的網址'
+      return
+    }
+  }
+  cancelEdit()
+  Bridge.send('navigate_pane', { index: edit.index, url: target.url })
+}
+
+// 編輯的窗格被換掉內容、移除、切走，或網址列被蓋住時，放棄輸入。
+watch(snap, (now, before) => {
+  const edit = editing.value
+  if (!edit || !now) return
+  const { layout, overlay } = now
+  const pane = layout.panes[edit.index]
+  // 只看「選取窗格換到別格」：剛點下去時，選取還沒換過來的舊狀態不算。
+  const movedAway = layout.focus !== before?.layout.focus && layout.focus !== edit.index
+  if (!pane || pane.bookmark_id !== edit.bookmarkId || movedAway || overlay || layout.fullscreen) cancelEdit()
+})
+
+const nav = ref<HTMLElement | null>(null)
+const { list, dragging, start: startDrag } = useReorder(snap, nav, focusedId)
+
+function openBookmark(id: number) {
+  if (dragging.value === null) Bridge.send('open_bookmark', { id })
+}
+
+/** 右鍵：關閉運行中的頁面。拖曳中不動作。 */
 function closeBookmark(id: number) {
-  if (running.value.has(id)) Bridge.send('close_bookmark', { id })
+  if (dragging.value === null && running.value.has(id)) Bridge.send('close_bookmark', { id })
 }
 </script>
 
@@ -111,30 +194,26 @@ function closeBookmark(id: number) {
       </template>
     </header>
 
-    <!-- 左側 bar：列出 bookmark，展開時圖示是名稱開頭字母、摺疊時是短標籤，運行中的圖示是亮的：在畫面上的標出第幾格，在背景的標綠點；底部 ⚙ 開設定面板 -->
-    <nav v-if="!snap.layout.fullscreen" class="bar" :class="{ open: snap.layout.bar_expanded }" :style="{ width: snap.layout.bar_w + 'px', top: snap.layout.title_h + 'px', height: snap.layout.height - snap.layout.title_h + 'px' }">
-      <button
-        v-for="b in snap.bookmarks"
+    <!-- 左側 bar：列出 bookmark（別名，沒有別名時完整名稱）；底部 ⚙ 開設定面板 -->
+    <nav v-if="!snap.layout.fullscreen" ref="nav" class="bar" :class="{ open: snap.layout.bar_expanded, sorting: dragging !== null }" :style="{ width: snap.layout.bar_w + 'px', top: snap.layout.title_h + 'px', height: snap.layout.height - snap.layout.title_h + 'px' }">
+      <BookmarkRow
+        v-for="b in list"
+        :id="b.id"
         :key="b.id"
-        class="bm"
-        :class="{ run: running.has(b.id), act: b.id === focusedId }"
+        :label="b.alias || b.name"
         :title="`${b.name} · ${profileName(b.profile_id)} · ${running.has(b.id) ? '運行中（右鍵關閉）' : '未運行'}`"
-        @click="Bridge.send('open_bookmark', { id: b.id })"
-        @contextmenu.prevent="closeBookmark(b.id)"
-      >
-        <span v-if="snap.layout.bar_expanded" class="chip">{{ b.name.charAt(0).toUpperCase() }}</span>
-        <span v-else class="chip short">
-          <span v-if="shorts.get(b.id)!.tag" class="tag">{{ shorts.get(b.id)!.tag }}</span>
-          <span class="code">{{ shorts.get(b.id)!.text }}</span>
-        </span>
-        <span v-if="snap.layout.bar_expanded" class="label">
-          <span class="name">{{ b.name }}</span>
-          <span class="profile">{{ profileName(b.profile_id) }}</span>
-        </span>
-        <span v-if="paneIndexOf.has(b.id)" class="idx">{{ paneIndexOf.get(b.id)! + 1 }}</span>
-        <span v-else-if="running.has(b.id)" class="live"></span>
-      </button>
-      <button class="bm settings" title="設定" aria-label="設定" @click="Bridge.send('open_manage', { tab: 'bookmarks' })">
+        :expanded="!!snap.layout.bar_expanded"
+        :running="running.has(b.id)"
+        :active="b.id === focusedId"
+        :dragged="b.id === dragging"
+        :disabled="!!snap.overlay"
+        :pane="paneNumber(b.id)"
+        :background="running.has(b.id) && !paneIndexOf.has(b.id)"
+        @open="openBookmark(b.id)"
+        @close="closeBookmark(b.id)"
+        @drag="startDrag(b.id, $event)"
+      />
+      <button class="settings" title="設定" aria-label="設定" @click="Bridge.send('open_manage', { tab: 'bookmarks' })">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3" />
           <path
@@ -153,8 +232,25 @@ function closeBookmark(id: number) {
       :style="{ left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', height: p.h + 'px' }"
       @mousedown="Bridge.send('focus_pane', { index: p.index })"
     >
-      <div v-if="!snap.layout.fullscreen" class="url">
-        <span>{{ p.url }}</span>
+      <div v-if="!snap.layout.fullscreen" class="url" @mousedown.stop="barDown(p, $event)">
+        <template v-if="editing?.index === p.index">
+          <input
+            ref="addressInput"
+            v-model="editing.text"
+            class="address"
+            :class="{ invalid: editing.error }"
+            aria-label="網址"
+            :aria-invalid="!!editing.error"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            @input="editing.error = ''"
+            @keydown="addressKey"
+            @blur="addressBlur(p.index)"
+          />
+          <span v-if="editing.error" class="address-error" role="alert">{{ editing.error }}</span>
+        </template>
+        <span v-else>{{ p.url }}</span>
       </div>
       <div v-if="p.bookmark_id === null" class="empty">
         {{ snap.layout.fullscreen ? '按 F11 離開全螢幕' : '點左側 bookmark 載入' }}
@@ -173,12 +269,17 @@ function closeBookmark(id: number) {
 .bar {
   position: absolute;
   left: 0;
-  background: var(--bar);
+  background: var(--panel);
+  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   padding-top: 6px;
   overflow: hidden auto;
+  scrollbar-width: none;
+}
+.bar.open {
+  scrollbar-width: thin;
 }
 .titlebar {
   position: absolute;
@@ -245,134 +346,36 @@ function closeBookmark(id: number) {
   width: 8px;
   cursor: nesw-resize;
 }
-.bar.open {
-  align-items: stretch;
-  background: var(--panel);
-  border-right: 1px solid var(--line);
-}
-.bar.open .bm:not(.settings) {
-  width: 100%;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 0 36px 0 8px;
-  text-align: left;
-}
-.bar.open .bm:hover:not(.settings) {
-  background: var(--hover);
-}
-.bar.open .bm.act {
-  background: #37373d;
-}
-.bar.open .chip {
+.settings {
   flex: none;
-}
-.bar.open .idx,
-.bar.open .live {
-  right: 10px;
-  bottom: 15px;
-}
-.label {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.name,
-.profile {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.name {
-  font-size: 13px;
-  color: var(--text);
-}
-.profile {
-  font-size: 11px;
-  color: var(--muted);
-}
-.bm {
-  position: relative;
-  width: 48px;
-  height: 44px;
-  flex: none;
+  height: var(--row-collapsed);
+  margin-top: auto;
+  padding: 0;
   border: 0;
-  border-left: 2px solid transparent;
   background: none;
+  color: var(--muted);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: var(--muted);
-  font-size: 20px;
 }
-.bm.act {
-  border-left-color: var(--accent);
+.bar.open .settings {
+  height: var(--row-open);
+  justify-content: flex-start;
+  padding-left: calc(var(--grip-w) + 6px);
 }
-.bm.settings {
-  margin-top: auto;
-  margin-bottom: 4px;
+.settings:hover {
+  background: var(--hover);
+  color: var(--text-strong);
 }
-.bm.settings:hover {
-  color: #fff;
+.settings svg {
+  width: 18px;
+  height: 18px;
 }
-.chip {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--chip-off);
-  color: #7a7a7a;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 500;
-}
-.run .chip {
-  background: var(--chip);
-  color: #fff;
-}
-/* 摺疊時改用圓角方形放短標籤，bar 寬度不變。 */
-.chip.short {
-  width: 36px;
-  height: 32px;
-  border-radius: 8px;
-  flex-direction: column;
-  font-size: 11px;
-  line-height: 12px;
-  white-space: nowrap;
-}
-.tag {
-  font-size: 9px;
-  line-height: 10px;
-  opacity: 0.75;
-}
-.idx {
-  position: absolute;
-  right: 6px;
-  bottom: 4px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 10px;
-  line-height: 14px;
-  text-align: center;
-}
-.live {
-  position: absolute;
-  right: 8px;
-  bottom: 6px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--running);
-}
-.bar:not(.open) .idx,
-.bar:not(.open) .live {
-  right: 1px;
-  bottom: 0;
+.bar.sorting,
+.bar.sorting :deep(*) {
+  cursor: grabbing;
+  user-select: none;
 }
 .pane {
   position: absolute;
@@ -390,6 +393,26 @@ function closeBookmark(id: number) {
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
   overflow: hidden;
+  cursor: text;
+}
+/* 網址列只有 24px，下方被頁面 WebView 蓋住，錯誤訊息要放在同一列。 */
+.address {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.address.invalid {
+  border-color: var(--danger);
+}
+.address-error {
+  color: var(--danger);
 }
 /* 邊框疊在窗格上而不佔版面；頁面 WebView 由 Rust 內縮 1px 讓出位置。 */
 .pane::after {

@@ -41,6 +41,10 @@ const curProfile = computed(() => (tab.value === 'profiles' && selId.value !== n
 
 const name = ref('')
 const url = ref('')
+const alias = ref('')
+/** 與 Rust 的 `ALIAS_MAX_CHARS` 相同。用字元數驗證而不用 maxlength：maxlength 算 UTF-16，emoji 會算成 2。 */
+const ALIAS_MAX = 8
+const aliasTooLong = computed(() => tab.value === 'bookmarks' && [...alias.value.trim()].length > ALIAS_MAX)
 const profileId = ref<number | null>(null)
 const nameInput = ref<HTMLInputElement | null>(null)
 /** 「放棄未儲存的修改？」確認框：有值時顯示，值是確認放棄後要執行的動作。 */
@@ -55,10 +59,12 @@ function resetDraft() {
     const b = curBookmark.value
     name.value = b?.name ?? ''
     url.value = b?.url ?? ''
+    alias.value = b?.alias ?? ''
     profileId.value = b ? b.profile_id : s.kind === 'new' ? s.profile_id : null
   } else {
     name.value = curProfile.value?.name ?? ''
     url.value = ''
+    alias.value = ''
     profileId.value = null
   }
   if (s.kind === 'new') nextTick(() => nameInput.value?.focus())
@@ -80,12 +86,12 @@ watch(
 /** 跟已存的內容比（前後空白不算），不一樣才算有未儲存的修改。 */
 const dirty = computed(() => {
   const b = curBookmark.value
-  if (b) return name.value.trim() !== b.name || url.value.trim() !== b.url || profileId.value !== b.profile_id
+  if (b) return name.value.trim() !== b.name || url.value.trim() !== b.url || alias.value.trim() !== b.alias || profileId.value !== b.profile_id
   const p = curProfile.value
   return p ? name.value.trim() !== p.name : false
 })
 /** 有沒有離開就會遺失的輸入：既有項目看 dirty；新增草稿只要名稱或網址有打字就算。 */
-const unsaved = computed(() => dirty.value || (isNew.value && (name.value.trim() !== '' || url.value.trim() !== '')))
+const unsaved = computed(() => dirty.value || (isNew.value && (name.value.trim() !== '' || url.value.trim() !== '' || alias.value.trim() !== '')))
 
 const heading = computed(() => {
   if (isNew.value) return tab.value === 'bookmarks' ? '新增 Bookmark' : '新增 Profile'
@@ -129,8 +135,9 @@ function newItem() {
   else guard(() => Bridge.send(cmd))
 }
 function save() {
+  if (aliasTooLong.value) return
   if (tab.value === 'bookmarks') {
-    Bridge.send('save_bookmark', { id: curBookmark.value?.id ?? null, name: name.value, url: url.value, profile_id: profileId.value })
+    Bridge.send('save_bookmark', { id: curBookmark.value?.id ?? null, name: name.value, url: url.value, profile_id: profileId.value, alias: alias.value })
   } else if (curProfile.value) {
     Bridge.send('rename_profile', { id: curProfile.value.id, name: name.value })
   } else {
@@ -268,6 +275,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
             <template v-if="tab === 'bookmarks'">
               <label class="field">
+                <span class="lbl">別名</span>
+                <span class="hint">選填，最多 {{ ALIAS_MAX }} 字</span>
+                <input v-model="alias" class="f-alias" :aria-invalid="aliasTooLong" @keydown.enter="onEnter" />
+                <span v-if="aliasTooLong" class="err alias-err" role="alert">別名最長 {{ ALIAS_MAX }} 字</span>
+              </label>
+              <label class="field">
                 <span class="lbl">網址</span>
                 <span class="hint">需以 http:// 或 https:// 開頭</span>
                 <input v-model="url" class="f-url" placeholder="https://" @keydown.enter="onEnter" />
@@ -302,10 +315,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
             <div class="actions">
               <template v-if="isNew">
                 <button class="cancel" @click="cancelNew">取消</button>
-                <button class="primary create" @click="save">建立</button>
+                <button class="primary create" :disabled="aliasTooLong" @click="save">建立</button>
               </template>
               <template v-else>
-                <button class="primary save" :disabled="!dirty" @click="save">儲存</button>
+                <button class="primary save" :disabled="!dirty || aliasTooLong" @click="save">儲存</button>
                 <button class="revert" :disabled="!dirty" @click="resetDraft">還原</button>
                 <button v-if="curProfile" class="export" @click="exportProfile(curProfile.id)">匯出…</button>
                 <button v-if="selId !== null" class="danger-btn remove" @click="askDelete(selId)">刪除</button>

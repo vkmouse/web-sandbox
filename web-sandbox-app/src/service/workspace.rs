@@ -8,6 +8,7 @@
 //!
 //! Host 收到指令後呼叫這裡的方法；這裡改完狀態，回傳 `Effects` 告訴 Host 要對 WebView 做什麼
 //! （重新擺放、建立或移除頁面、導向新網址、顯示或隱藏彈出層、把焦點還給頁面）。
+use crate::service::automation::address;
 use crate::service::layout::{self, Rect};
 use crate::service::store::Store;
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,8 @@ pub struct Effects {
     pub overlay_visible: Option<bool>,
     /// 把鍵盤焦點交給選取窗格的頁面。
     pub focus_page: bool,
+    /// 把鍵盤焦點交給主介面（網址列輸入中）。
+    pub focus_shell: bool,
 }
 
 #[derive(Serialize)]
@@ -418,6 +421,39 @@ impl Workspace {
         Effects { focus_page: true, ..Default::default() }
     }
 
+    /// 點網址列：選取該窗格，但焦點留給主介面，不能交給頁面。
+    pub fn focus_address(&mut self, index: usize) -> Effects {
+        if self.overlay.is_some() || index >= self.count {
+            return Effects::default();
+        }
+        self.focus = index;
+        Effects { focus_shell: true, ..Default::default() }
+    }
+
+    /// 網址列按 Enter。網址規則同 `browser_navigate`；不合格就什麼都不做。
+    /// - 窗格有頁面：原頁面前往新網址，仍屬於原本的 bookmark，存的網址不變。
+    /// - 空窗格：頁面一定屬於某個 bookmark（決定用哪個 profile），所以只有「剛好一個」
+    ///   bookmark 存的就是這個網址時，才把它開在這格；沒有或有多個都不做事。
+    pub fn navigate_pane(&mut self, index: usize, raw: &str) -> Effects {
+        if self.overlay.is_some() || index >= self.count {
+            return Effects::default();
+        }
+        let Ok(url) = address::normalize(raw) else { return Effects::default() };
+        if let Some(id) = self.panes[index] {
+            self.focus = index;
+            return Effects { load: Some((id, url)), focus_page: true, ..Default::default() };
+        }
+        let mut same = self.store.data.bookmarks.iter().filter(|b| address::normalize(&b.url).is_ok_and(|u| u == url));
+        let (Some(id), None) = (same.next().map(|b| b.id), same.next()) else { return Effects::default() };
+        self.focus = index;
+        // 已經在背景或別格的頁面可能停在別的網址，要再導向一次；新建的頁面本來就載入這個網址。
+        let was_loaded = self.loaded.contains(&id);
+        let mut fx = self.open_bookmark(id);
+        fx.load = was_loaded.then_some((id, url));
+        fx.focus_page = true;
+        fx
+    }
+
     /// Ctrl+Tab（`back` 是 Ctrl+Shift+Tab）：依窗格順序循環選取，空窗格也算一格。
     /// 只有一格、或設定面板開著時不做事。
     pub fn cycle_pane(&mut self, back: bool) -> Effects {
@@ -462,6 +498,14 @@ impl Workspace {
     pub fn close_bookmark(&mut self, id: u32) -> Effects {
         let removed = self.forget(&[id]);
         Effects { relayout: !removed.is_empty(), remove_pages: removed, ..Default::default() }
+    }
+
+    /// Ctrl+W 要關的 bookmark：選取窗格上的那個。空窗格、或設定面板開著時沒有。
+    pub fn bookmark_to_close(&self) -> Option<u32> {
+        if self.overlay.is_some() {
+            return None;
+        }
+        self.focused_bookmark()
     }
 
     /// 左側 ⚙：開設定面板，停在某個分類，右側預設看 `initial_selection`。
@@ -534,9 +578,9 @@ impl Workspace {
 
     /// 驗證失敗時停在原本的項目，錯誤訊息顯示在詳細資料區（輸入的值留在前端，不會被洗掉）；成功就選到剛存好的那一項。
     /// 修改已載入的 bookmark：換了 profile 要重建頁面（瀏覽資料建好後不能換）；只換網址就導向新網址。
-    pub fn save_bookmark(&mut self, id: Option<u32>, name: String, url: String, profile_id: Option<u32>) -> Effects {
+    pub fn save_bookmark(&mut self, id: Option<u32>, name: String, url: String, profile_id: Option<u32>, alias: Option<String>) -> Effects {
         let old = id.and_then(|i| self.store.bookmark(i).cloned());
-        match self.store.save_bookmark(id, &name, &url, profile_id) {
+        match self.store.save_bookmark(id, &name, &url, profile_id, alias.as_deref()) {
             Ok(saved) => {
                 let mut fx = Effects::default();
                 let new = self.store.bookmark(saved).cloned();
@@ -560,6 +604,14 @@ impl Workspace {
                 Effects::default()
             }
         }
+    }
+
+    /// 側邊欄排序。清單不合格或寫入失敗時順序不變；之後推送的狀態會讓前端回到原順序。
+    pub fn reorder_bookmarks(&mut self, ids: &[u32]) -> Effects {
+        if let Err(e) = self.store.reorder_bookmarks(ids) {
+            eprintln!("[workspace] 無法排序 bookmark: {e}");
+        }
+        Effects::default()
     }
 
     pub fn add_profile(&mut self, name: &str) -> Effects {
@@ -704,10 +756,10 @@ mod tests {
             .enumerate()
             .map(|(i, n)| Profile::new(i as u32 + 1, n.to_string()))
             .collect();
-        store.save_bookmark(None, "Mail", "https://mail.example.com", Some(1)).unwrap(); // 11
-        store.save_bookmark(None, "Docs", "https://docs.example.com", Some(1)).unwrap(); // 12
-        store.save_bookmark(None, "Video", "https://video.example.com", Some(2)).unwrap(); // 13
-        store.save_bookmark(None, "Cart", "https://cart.example.com", Some(4)).unwrap(); // 14
+        store.save_bookmark(None, "Mail", "https://mail.example.com", Some(1), None).unwrap(); // 11
+        store.save_bookmark(None, "Docs", "https://docs.example.com", Some(1), None).unwrap(); // 12
+        store.save_bookmark(None, "Video", "https://video.example.com", Some(2), None).unwrap(); // 13
+        store.save_bookmark(None, "Cart", "https://cart.example.com", Some(4), None).unwrap(); // 14
         let mut w = Workspace::new(store, SIZE);
         w.set_layout(2);
         w.toggle_sidebar();
@@ -730,6 +782,19 @@ mod tests {
     // ---- 初始狀態與版面 ----
 
     #[test]
+    fn reorder_changes_snapshot_order_but_not_panes_and_ignores_bad_lists() {
+        let mut w = ws();
+        w.open_bookmark(MAIL);
+        let ids = |w: &Workspace| w.snapshot()["bookmarks"].as_array().unwrap().iter().map(|b| b["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        let panes = pane_bookmarks(&w);
+        assert_eq!(w.reorder_bookmarks(&[14, 13, 12, 11]), Effects::default());
+        assert_eq!(ids(&w), [14, 13, 12, 11]);
+        assert_eq!(pane_bookmarks(&w), panes);
+        w.reorder_bookmarks(&[11, 12]);
+        assert_eq!(ids(&w), [14, 13, 12, 11]);
+    }
+
+    #[test]
     fn starts_with_empty_panes_and_no_pages() {
         let w = ws();
         assert_eq!(pane_bookmarks(&w), [None, None]);
@@ -743,7 +808,7 @@ mod tests {
         store.add_profile("Only").unwrap();
         let p = store.data.profiles[0].id;
         for name in ["A", "B", "C"] {
-            store.save_bookmark(None, name, "https://a.example.com", Some(p)).unwrap();
+            store.save_bookmark(None, name, "https://a.example.com", Some(p), None).unwrap();
         }
         for store in [Store::in_memory(Data::default()), store] {
             let w = Workspace::new(store, SIZE);
@@ -828,6 +893,53 @@ mod tests {
         w.open_bookmark(MAIL);
         w.set_layout(4);
         assert_eq!(pane_bookmarks(&w), [Some(MAIL as u64), None, None, None]);
+    }
+
+    #[test]
+    fn focus_address_selects_the_pane_and_keeps_focus_in_the_shell() {
+        let mut w = ws();
+        assert_eq!(w.focus_address(1), Effects { focus_shell: true, ..Default::default() });
+        assert_eq!(w.focus(), 1);
+        assert_eq!(w.focus_address(2), Effects::default());
+        w.open_manage(Tab::Bookmarks);
+        assert_eq!(w.focus_address(0), Effects::default());
+    }
+
+    #[test]
+    fn navigate_pane_loads_in_the_existing_page_and_keeps_the_bookmark() {
+        let mut w = ws();
+        w.open_bookmark(MAIL);
+        let fx = w.navigate_pane(0, "other.example.org/a");
+        assert_eq!(fx, Effects { load: Some((MAIL, "https://other.example.org/a".into())), focus_page: true, ..Default::default() });
+        assert_eq!(pane_bookmarks(&w)[0], Some(u64::from(MAIL)));
+        assert_eq!(w.store.bookmark(MAIL).unwrap().url, "https://mail.example.com");
+        for bad in ["", "javascript:alert(1)", "file:///etc/passwd", "a b"] {
+            assert_eq!(w.navigate_pane(0, bad), Effects::default(), "{bad}");
+        }
+        assert_eq!(w.navigate_pane(9, "a.com"), Effects::default());
+    }
+
+    #[test]
+    fn navigate_empty_pane_only_opens_a_single_matching_bookmark() {
+        let mut w = ws();
+        assert_eq!(w.navigate_pane(1, "unknown.example.com"), Effects::default());
+        assert_eq!(w.focus(), 0);
+        let fx = w.navigate_pane(1, "docs.example.com");
+        assert_eq!((fx.add_page, fx.load, fx.focus_page), (Some(12), None, true));
+        assert_eq!(pane_bookmarks(&w)[1], Some(12));
+
+        // 已在背景的頁面：放回窗格並導回輸入的網址。
+        w.set_layout(1);
+        w.set_layout(2);
+        let fx = w.navigate_pane(1, "docs.example.com");
+        assert_eq!(fx.load, Some((12, "https://docs.example.com/".into())));
+        assert_eq!(fx.add_page, None);
+
+        // 同網址有兩個 bookmark（profile 不同）時不猜。
+        w.store.save_bookmark(None, "Cart2", "https://cart.example.com", Some(1), None).unwrap();
+        w.set_layout(1);
+        w.set_layout(2);
+        assert_eq!(w.navigate_pane(1, "cart.example.com"), Effects::default());
     }
 
     #[test]
@@ -1147,7 +1259,7 @@ mod tests {
         let mut w = ws();
         w.open_manage(Tab::Bookmarks);
         w.open_add_bookmark();
-        let fx = w.save_bookmark(None, "News".into(), "https://news.example.com".into(), Some(3));
+        let fx = w.save_bookmark(None, "News".into(), "https://news.example.com".into(), Some(3), None);
         assert_eq!(fx, Effects::default());
         let id = w.store.data.bookmarks.last().unwrap().id;
         assert_eq!(*panel(&w), Overlay { tab: Tab::Bookmarks, selected: item(id), error: None, notice: None, busy: false, confirm: None });
@@ -1160,7 +1272,7 @@ mod tests {
         let mut w = ws();
         w.open_manage(Tab::Bookmarks);
         w.open_add_bookmark();
-        let fx = w.save_bookmark(None, "News".into(), "not a url".into(), Some(3));
+        let fx = w.save_bookmark(None, "News".into(), "not a url".into(), Some(3), None);
         assert_eq!(fx, Effects::default());
         assert_eq!(panel(&w).selected, Selected::New { profile_id: Some(1) });
         assert!(panel(&w).error.is_some());
@@ -1172,7 +1284,7 @@ mod tests {
         let mut w = ws();
         w.open_manage(Tab::Bookmarks);
         w.open_edit_bookmark(DOCS);
-        w.save_bookmark(Some(DOCS), "mail".into(), "https://docs.example.com".into(), Some(1)); // 同 profile 已有 Mail
+        w.save_bookmark(Some(DOCS), "mail".into(), "https://docs.example.com".into(), Some(1), None); // 同 profile 已有 Mail
         assert_eq!(panel(&w).selected, item(DOCS));
         assert!(panel(&w).error.as_deref().unwrap().contains("同名"));
         assert_eq!(w.store.bookmark(DOCS).unwrap().name, "Docs");
@@ -1183,9 +1295,9 @@ mod tests {
         let mut w = ws();
         w.open_manage(Tab::Bookmarks);
         w.open_edit_bookmark(DOCS);
-        w.save_bookmark(Some(DOCS), "Docs".into(), "oops".into(), Some(1));
+        w.save_bookmark(Some(DOCS), "Docs".into(), "oops".into(), Some(1), None);
         assert!(panel(&w).error.is_some());
-        w.save_bookmark(Some(DOCS), "Papers".into(), "https://docs.example.com".into(), Some(1));
+        w.save_bookmark(Some(DOCS), "Papers".into(), "https://docs.example.com".into(), Some(1), None);
         assert_eq!(*panel(&w), Overlay { tab: Tab::Bookmarks, selected: item(DOCS), error: None, notice: None, busy: false, confirm: None });
         assert_eq!(w.store.bookmark(DOCS).unwrap().name, "Papers");
     }
@@ -1194,14 +1306,14 @@ mod tests {
     fn editing_name_of_a_loaded_bookmark_leaves_its_page_alone() {
         let mut w = ws();
         w.open_bookmark(MAIL);
-        let fx = w.save_bookmark(Some(MAIL), "Inbox".into(), "https://mail.example.com".into(), Some(1));
+        let fx = w.save_bookmark(Some(MAIL), "Inbox".into(), "https://mail.example.com".into(), Some(1), None);
         assert_eq!(fx, Effects::default());
     }
 
     #[test]
     fn editing_url_of_a_loaded_bookmark_navigates_its_page() {
         let mut w = with_mail_open();
-        let fx = w.save_bookmark(Some(MAIL), "Mail".into(), "https://mail2.example.com".into(), Some(1));
+        let fx = w.save_bookmark(Some(MAIL), "Mail".into(), "https://mail2.example.com".into(), Some(1), None);
         let (id, url) = fx.load.expect("已載入的頁面要導向新網址");
         assert_eq!(id, MAIL);
         assert!(url.starts_with("https://mail2.example.com"));
@@ -1217,14 +1329,14 @@ mod tests {
     #[test]
     fn editing_url_of_an_unloaded_bookmark_needs_no_page_work() {
         let mut w = ws();
-        let fx = w.save_bookmark(Some(MAIL), "Mail".into(), "https://mail2.example.com".into(), Some(1));
+        let fx = w.save_bookmark(Some(MAIL), "Mail".into(), "https://mail2.example.com".into(), Some(1), None);
         assert_eq!(fx, Effects::default());
     }
 
     #[test]
     fn moving_a_loaded_bookmark_to_another_profile_rebuilds_its_page_in_the_same_pane() {
         let mut w = with_mail_open();
-        let fx = w.save_bookmark(Some(MAIL), "Mail".into(), "https://mail.example.com".into(), Some(2));
+        let fx = w.save_bookmark(Some(MAIL), "Mail".into(), "https://mail.example.com".into(), Some(2), None);
         assert_eq!(fx.remove_pages, [MAIL]);
         assert_eq!(fx.add_page, Some(MAIL));
         assert!(fx.relayout);
@@ -1411,7 +1523,7 @@ mod tests {
     #[test]
     fn closing_a_bookmark_removes_its_page_and_it_can_be_reopened() {
         let mut s = Store::in_memory(Data { next_id: 10, profiles: vec![crate::domain::models::Profile::new(1, "Work")], bookmarks: vec![] });
-        let id = s.save_bookmark(None, "Mail", "https://m.example/", Some(1)).unwrap();
+        let id = s.save_bookmark(None, "Mail", "https://m.example/", Some(1), None).unwrap();
         let mut w = Workspace::new(s, (1100.0, 700.0));
         w.open_bookmark(id);
         let fx = w.close_bookmark(id);
@@ -1419,6 +1531,33 @@ mod tests {
         assert!(fx.relayout && !w.is_loaded(id) && w.pane_of(id).is_none());
         assert_eq!(w.close_bookmark(id), Effects::default(), "沒開著的 bookmark 不做任何事");
         assert_eq!(w.open_bookmark(id).add_page, Some(id));
+    }
+
+    #[test]
+    fn ctrl_w_closes_only_the_bookmark_in_the_focused_pane() {
+        let mut w = ws();
+        w.set_layout(2);
+        assert_eq!(w.bookmark_to_close(), None, "空窗格沒有東西可關");
+        w.open_bookmark(DOCS);
+        w.open_bookmark(MAIL); // 同一格：DOCS 退到背景
+        w.focus_pane(1);
+        assert_eq!(w.bookmark_to_close(), None);
+        w.focus_pane(0);
+        assert_eq!(w.bookmark_to_close(), Some(MAIL));
+        let fx = w.close_bookmark(MAIL);
+        assert_eq!(fx.remove_pages, vec![MAIL]);
+        assert!(w.is_loaded(DOCS), "背景頁面不受影響");
+        assert_eq!(w.bookmark_to_close(), None, "再按一次不會換關背景頁面");
+    }
+
+    #[test]
+    fn ctrl_w_does_nothing_while_the_panel_is_open() {
+        let mut w = ws();
+        w.open_bookmark(MAIL);
+        w.open_manage(Tab::Bookmarks);
+        assert_eq!(w.bookmark_to_close(), None);
+        w.close_overlay();
+        assert_eq!(w.bookmark_to_close(), Some(MAIL));
     }
 
     #[test]

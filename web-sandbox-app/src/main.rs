@@ -142,7 +142,7 @@ fn main() {
 
     let mut host = Host::new(window, proxy, db_path, webviews_dir, seed, mcp.is_some());
 
-    // Linux 的 Ctrl+Tab 在 Host 裡用 GTK 攔截，這裡不處理。
+    // Linux 的 Ctrl+Tab、Ctrl+W 在 Host 裡用 GTK 攔截，這裡不處理。
     #[cfg(not(target_os = "linux"))]
     let mut modifiers = tao::keyboard::ModifiersState::empty();
 
@@ -165,6 +165,18 @@ fn main() {
                 if key.physical_key == KeyCode::Tab && key.state == ElementState::Pressed && !key.repeat && modifiers.control_key() && !modifiers.alt_key() =>
             {
                 host.on_user_event(UserEvent::CyclePane { back: modifiers.shift_key() })
+            }
+            // Ctrl+W：同上。用 logical_key 才會跟著鍵盤配置走（和 WebView2 的虛擬鍵碼一致）。
+            #[cfg(not(target_os = "linux"))]
+            Event::WindowEvent { event: WindowEvent::KeyboardInput { event: key, .. }, .. }
+                if matches!(&key.logical_key, tao::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("w"))
+                    && key.state == ElementState::Pressed
+                    && !key.repeat
+                    && modifiers.control_key()
+                    && !modifiers.alt_key()
+                    && !modifiers.shift_key() =>
+            {
+                host.on_user_event(UserEvent::CloseCurrent)
             }
             Event::UserEvent(UserEvent::McpClosed | UserEvent::CloseWindow) => *control_flow = ControlFlow::Exit,
             Event::UserEvent(ev) => host.on_user_event(ev),

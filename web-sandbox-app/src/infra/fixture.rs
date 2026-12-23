@@ -41,7 +41,7 @@ fn page_url(who: &str, page: &str) -> String {
 /// 除錯模式的初始資料：4 個 profile、6 個 bookmark，全部指向測試頁面。
 pub fn seed_data() -> Data {
     let p = |id, name: &str| Profile::new(id, name);
-    let b = |id, name: &str, who: &str, profile_id| Bookmark { id, name: name.into(), url: page_url(who, name), profile_id };
+    let b = |id, name: &str, who: &str, profile_id| Bookmark { id, name: name.into(), url: page_url(who, name), profile_id, alias: String::new() };
     Data {
         next_id: 20,
         profiles: vec![p(1, "Work"), p(2, "Personal"), p(3, "Test"), p(4, "Shop")],

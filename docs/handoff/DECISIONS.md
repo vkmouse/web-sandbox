@@ -1,5 +1,10 @@
 # 決策記錄
 
+## 2026-12-23 側邊欄改為扁平列
+- 決定：使用者要求側邊欄依克制的工具型介面標準重做，版式由 Claude 設計
+- Claude 的設計（未經使用者確認）：展開只顯示別名，profile 與名稱移到停留提示（避免帳號重複）；1 格時不標窗格編號；把手只在停留、焦點、選取列時出現
+- 取代：「展開時色塊下方列 profile」與色塊樣式
+
 ## 2026-12-22 review 後的修正、文件如實化、重開 repo
 - 決定：review 發現的問題由使用者同意修改，Claude 與其他帳號分工實作。以下是會影響後續維護的取捨；逐項的未驗證範圍見 `03-specs/spec-mcp.md`「驗證進度」。
   - **原生輸入的對話框（原生按鍵、座標點擊）**：用跨平台的腳本做法。頁面裡裝一次永久的 `alert`／`confirm`／`prompt` 包裝，只有前置腳本（`focus`、`check_click`）開的 3 秒「靜音視窗」內才攔截，動作做完用 `end_quiet` 關窗並取回訊息（`runtime.js`、`waits.rs` 的 `Stage::Dialogs`）。腳本動作（`click`、`type_text`、`press_key`）維持原本的 `quietly()`，`type_text` 整段都包進去。
@@ -174,6 +179,13 @@
 - 取代：上緣藍色指示條、2026-12-21 的「選取窗格的網址列換背景色」
 - 影響範圍：`layout::page_rect`、`ShellView.vue`、`style.css`
 
+## 2026-12-23 側邊欄顯示別名，移除短標籤推導
+- 決定：使用者指定
+- 行為：摺疊與展開都顯示 DB 的別名；空別名顯示完整名稱，不推導、不取開頭
+- Claude 補的細節（未經使用者確認）：色塊 42×36、10px、最多 3 行；摺疊時按鈕高 44→52px；展開時色塊下方列 profile
+- 取代：2026-12-22「摺疊側邊欄用短標籤區分 bookmark」
+- 影響範圍：`ShellView.vue`、刪除 `core/shortLabel.ts`
+
 ## 2026-12-22 摺疊側邊欄用短標籤區分 bookmark
 - 決定：使用者指定（短標籤，不用顏色點）
 - 行為：摺疊時圖示顯示由名稱推導的短標籤；展開時不變
@@ -251,3 +263,15 @@
 - 原因：少一個相依套件、跨編譯到 Windows 更簡單；目前沒有需要非同步的地方
 - 替代方案：tokio（原規格書）。若 T5 起需要大量並行等待，再回頭評估
 - 影響範圍：`web-sandbox-app/src/api/mcp/`、`api/host_mcp.rs`、`api/ipc.rs`（`UserEvent::Mcp`、`McpClosed`）、`main.rs`、`03-specs/spec-mcp.md`
+
+## 2026-12-23 網址列可輸入網址
+- 決定：使用者指定點網址列輸入、Enter 前往
+- Claude 補的細節（未經使用者確認）：網址規則沿用 `address::normalize`；無效輸入留在編輯狀態並顯示錯誤；失焦（含切到別的程式）一律放棄輸入；空窗格只開剛好一個相同網址的 bookmark；Ctrl+Tab、Ctrl+W 仍由原生層攔截，切走或關閉頁面時取消編輯
+- 原因：頁面一定屬於某個 bookmark（決定 profile），空窗格沒有可用的 profile
+- 替代方案：空窗格用某個 profile 開臨時頁面（要改頁面以 bookmark id 為鍵的架構）
+- 影響範圍：`ShellView.vue`、`core/address.ts`、`api/ipc.rs`、`service/workspace.rs`
+
+## 2026-12-23 bookmark 排序
+- 決定：使用者指定展開時用把手拖曳、放開寫入資料庫，Alt+↑/↓ 輔助，摺疊時只顯示
+- Claude 補的細節（未經使用者確認）：匯出檔不加 `sort_order`，以陣列順序表示（版本不變、舊檔可匯入）；Alt+↑/↓ 作用在有鍵盤焦點的 bookmark（沒有則為選取中的），只在側邊欄有原生焦點且展開時收得到；點把手可取得焦點而不開啟頁面
+- 影響範圍：`service/store.rs`、`api/ipc.rs`、`ShellView.vue`、`composables/useReorder.ts`

@@ -191,7 +191,7 @@ impl Host {
             .bookmarks
             .iter()
             .filter(|b| b.profile_id == id)
-            .map(|b| BookmarkEntry { name: b.name.clone(), url: b.url.clone() })
+            .map(|b| BookmarkEntry { name: b.name.clone(), url: b.url.clone(), alias: b.alias.clone() })
             .collect();
         let urls = bookmarks.iter().map(|b| b.url.as_str()).chain(self.ws.page_urls(id));
         let queue: VecDeque<String> = transfer::origins(urls).into_iter().collect();
@@ -226,7 +226,7 @@ impl Host {
                 return self.push_state();
             }
         };
-        let marks: Vec<(String, String)> = file.bookmarks.iter().map(|b| (b.name.clone(), b.url.clone())).collect();
+        let marks: Vec<(String, String, String)> = file.bookmarks.iter().map(|b| (b.name.clone(), b.url.clone(), b.alias.clone())).collect();
         let id = match self.ws.store.import_profile(&file.name, &marks) {
             Ok((id, _)) => id,
             Err(e) => {

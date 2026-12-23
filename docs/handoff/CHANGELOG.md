@@ -1,5 +1,32 @@
 # 變更記錄
 
+## 2026-12-23（側邊欄重新設計）
+- [新增] web-sandbox-ui/src/views/BookmarkRow.vue：扁平列、固定列高、狀態固定位置、SVG 把手
+- [修改] web-sandbox-ui/src/views/ShellView.vue 與測試、style.css：改用列元件與 token；展開不再列 profile；1 格時不標編號
+- [修改] 02-requirements/requirements.md、DECISIONS.md：同步說明
+- Windows 與實機拖曳未驗證
+
+## 2026-12-23（bookmark 排序）
+- [修改] web-sandbox-app/src/service/store.rs：`bookmarks.sort_order` 欄位（舊資料庫只補欄、預設 0）、查詢 `ORDER BY sort_order, id`、新增排最後、整批重排（單一交易）
+- [修改] web-sandbox-app/src/api/ipc.rs、api/host.rs、service/workspace.rs：指令 `reorder_bookmarks`
+- [新增] web-sandbox-ui/src/composables/useReorder.ts、core/reorder.ts、views/__tests__/ShellView.reorder.test.ts
+- [修改] web-sandbox-ui/src/views/ShellView.vue：展開時拖曳把手與 Alt+↑/↓
+- 匯出檔格式不變：依顯示順序寫出，匯入依檔案順序接在最後
+- Windows 與實機拖曳未驗證
+
+## 2026-12-23（網址列可輸入網址）
+- [新增] web-sandbox-ui/src/core/address.ts：網址檢查與補協定
+- [修改] web-sandbox-ui/src/views/ShellView.vue 與測試：點網址列編輯，Enter 前往、Esc／失焦還原
+- [修改] web-sandbox-app/src/api/ipc.rs、api/host.rs、service/workspace.rs：指令 `focus_address`、`navigate_pane`
+- [修改] 02-requirements/requirements.md、DECISIONS.md：同步說明
+- Windows 與實機操作未驗證
+
+## 2026-12-23（側邊欄顯示別名）
+- [修改] web-sandbox-ui/src/views/ShellView.vue 與測試：摺疊與展開都顯示別名，空別名顯示完整名稱
+- [刪除] web-sandbox-ui/src/core/shortLabel.ts 與測試
+- [修改] 02-requirements/requirements.md、DECISIONS.md：同步說明
+- Windows 與實機視覺未驗證
+
 ## 2026-12-22（摺疊側邊欄顯示短標籤）
 - [新增] web-sandbox-ui/src/core/shortLabel.ts 與測試：由 bookmark／profile 名稱推導短標籤
 - [修改] web-sandbox-ui/src/views/ShellView.vue 與測試：摺疊時圖示改顯示短標籤，圖示改為 36×32 圓角方形，寬度不變

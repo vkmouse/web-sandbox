@@ -175,7 +175,7 @@ describe('Bookmark 詳細資料', () => {
     expect(rows(w)[0]!.find('.dot').exists()).toBe(true)
     await w.find('button.save').trigger('click')
     expect(sentCmd(pm, 'save_bookmark')).toEqual([
-      { cmd: 'save_bookmark', id: 11, name: 'Inbox', url: 'https://inbox.example.com', profile_id: 2 },
+      { cmd: 'save_bookmark', id: 11, name: 'Inbox', url: 'https://inbox.example.com', profile_id: 2, alias: '' },
     ])
   })
 
@@ -273,7 +273,7 @@ describe('新增 bookmark（草稿）', () => {
     await w.find('.f-url').setValue('https://news.example.com')
     await w.find('button.create').trigger('click')
     expect(sentCmd(pm, 'save_bookmark')).toEqual([
-      { cmd: 'save_bookmark', id: null, name: 'News', url: 'https://news.example.com', profile_id: 3 },
+      { cmd: 'save_bookmark', id: null, name: 'News', url: 'https://news.example.com', profile_id: 3, alias: '' },
     ])
   })
 
@@ -306,12 +306,53 @@ describe('新增 bookmark（草稿）', () => {
     await w.find('.f-name').setValue('News')
     await w.find('.f-url').setValue('https://news.example.com')
     await repush(bm({ selected: { kind: 'item', id: 20 } }), (s) =>
-      s.bookmarks.push({ id: 20, name: 'News', url: 'https://news.example.com', profile_id: 1 }),
+      s.bookmarks.push({ id: 20, name: 'News', url: 'https://news.example.com', profile_id: 1, alias: '' }),
     )
     expect(w.find('h1').text()).toBe('News')
     expect(w.find('button.save').exists()).toBe(true)
     expect(rows(w).filter((r) => r.classes().includes('draft'))).toHaveLength(0)
     expect(isDisabled(w, 'button.save')).toBe(true)
+  })
+})
+
+describe('Bookmark 別名', () => {
+  const withAlias = (s: Snapshot) => (s.bookmarks[0]!.alias = 'gm')
+
+  it('帶入已存的別名；只改別名也能儲存', async () => {
+    const w = await show(bm(), withAlias)
+    expect(val(w, '.f-alias')).toBe('gm')
+    expect(isDisabled(w, 'button.save')).toBe(true)
+    await w.find('.f-alias').setValue('mail')
+    await w.find('button.save').trigger('click')
+    expect(sentCmd(pm, 'save_bookmark')).toEqual([
+      { cmd: 'save_bookmark', id: 11, name: 'Mail', url: 'https://mail.example.com', profile_id: 1, alias: 'mail' },
+    ])
+  })
+
+  it('超過 8 字：顯示錯誤、不能儲存，Enter 也不送', async () => {
+    const w = await show(bm())
+    await w.find('.f-alias').setValue('123456789')
+    expect(w.find('.alias-err').exists()).toBe(true)
+    expect(isDisabled(w, 'button.save')).toBe(true)
+    await w.find('.f-alias').trigger('keydown', { key: 'Enter' })
+    expect(sentCmd(pm, 'save_bookmark')).toEqual([])
+  })
+
+  it('以字元數計算：8 個 emoji 可以', async () => {
+    const w = await show(bm())
+    await w.find('.f-alias').setValue('🙂'.repeat(8))
+    expect(w.find('.alias-err').exists()).toBe(false)
+    expect(isDisabled(w, 'button.save')).toBe(false)
+  })
+
+  it('新增時可填別名；打名稱不會自動帶出別名', async () => {
+    const w = await show(draft('bookmarks', 3))
+    await w.find('.f-name').setValue('Claude (gmail)')
+    expect(val(w, '.f-alias')).toBe('')
+    await w.find('.f-url').setValue('https://news.example.com')
+    await w.find('.f-alias').setValue('gm')
+    await w.find('button.create').trigger('click')
+    expect(sentCmd(pm, 'save_bookmark')[0]!.alias).toBe('gm')
   })
 })
 
